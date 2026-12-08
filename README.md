@@ -1,10 +1,36 @@
 # StrataTurbo
 
-NVIDIA GeForce **RTX 4080 16GB (`sm_89`)** + **Intel Core i9-14900KF**（`no_turbo=1` / 3.2 GHz 固定）環境向けに、[Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.21` / engine `0.1.67`) 上で **Qwen3.8-Flash-Next-UD-IQ3_XXS** を限界まで高速化するための専用ビルド・最適化設定・ベンチマーク＆品質検証キットです。
+NVIDIA GeForce **RTX 4080 16GB (`sm_89`)** + **Intel Raptor Lake** 環境向けに、[Niko1221/Strata](https://github.com/Niko1221/Strata) を限界まで高速化するための専用パッチ・Rust AVX-VNNI カーネル・PTX 最適化・ビルド＆ベンチマークキットです。
 
 ---
 
-## 最終ベンチマーク結果（Baseline `n=3` vs 最終構成 `n=5` 中央値）
+## 最新版（Strata `v0.2.29` ＋ Qwen4-35B-A3B UD-Q6_K_XL ＋ DFlash2）
+
+### 主な最適化（`patches/v0.2.29-rtx4080-q4lite-turbo.patch` + `rust/strata_raptorlake_rs`）
+
+1. **Strata `v0.2.29` 追従**: 公式の Qwen4-35B-A3B CUDA DFlash2、wide verify、`sm_89` 向け Tensor Core / GDN 最適化を統合。
+2. **Rust + Raptor Lake インラインアセンブリカーネル (`rust/strata_raptorlake_rs`)**:
+   - `strata::quant`（`dot_avx2.cpp`）に `Q4_K` / `Q5_K` / `Q6_K` / `Q8_0` の単一行および **4行共有活性化（`x4`）** カーネルを実装（これまで未実装だった `Q5_K` / `Q6_K` `x4` を追加）。
+   - `Q8_0` / `Q5_1` には `{vex} vpdpbusd` + `prefetcht0`、スケール付き K-quant（`Q4_K`/`Q5_K`/`Q6_K`）には実測最速の `maddubs+maddwd` を採用し、CPU Expert ミス処理を **71 µs → 64 µs (40.2 GB/s, +11.0%)** へ高速化。
+3. **PTX 非キャッシュ UVA ロード & Warp-Ballot CLOCK スイープ (`kv_stream.cu`)**:
+   - Host Pinned RAM からの KV ページ転送に L1 非汚染 `ld.global.nc.v4.u32` を使用し、CLOCK スイープを `__ballot_sync` + `__popc` + 分岐なし剰余へ置換。
+4. **P/E-Core ガイド CPU プール分割 (`pool.cpp`) & DFlash2 向け PGO 再最適化**:
+   - `v0.2.29` + DFlash2 + Rust 構成で 67 個の `.gcda` を再収集し、`window warm-up` を **434 ms → 391 ms (-9.9%)** へ短縮。
+
+### 実測ベンチマーク（`bench/photon_bench.py`, Needle-in-a-Haystack 100% PASS）
+
+| コンテキスト長 | Prefill | Decode（定常） | 備考 |
+|---|---:|---:|---|
+| **8.7K tokens** | **6,046.8 tok/s** | 106.5 tok/s *(冷)* / **193.2** *(温)* | 初回は Expert Cache ウォームアップ中 |
+| **46.7K tokens** | **6,960.4 tok/s** | **207.3 tok/s** | |
+| **93.7K tokens** | **6,325.3 tok/s** | **220.3 tok/s** *(最大 321.8)* | Expert Hit ~95% / KV VRAM Hit ~90% |
+| **132.2K tokens** | **4,397.5 tok/s** | **249.5 tok/s** | KV Hit **90.02%**（RAM 転送 107.4 MiB） |
+
+---
+
+## 過去実績（Strata `v0.2.21` / Qwen3.8-Flash-Next-UD-IQ3_XXS）
+
+### 最終ベンチマーク結果（Baseline `n=3` vs 最終構成 `n=5` 中央値）
 
 | 指標 | Baseline | **最終構成 (`final_max_opt`)** | 改善率 | 備考 |
 |---|---:|---:|---:|---|

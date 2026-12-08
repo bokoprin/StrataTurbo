@@ -1,0 +1,280 @@
+diff --git a/engine/cmake/backends/cpu.cmake b/engine/cmake/backends/cpu.cmake
+index b49ac45fb..b32cfe45b 100644
+--- a/engine/cmake/backends/cpu.cmake
++++ b/engine/cmake/backends/cpu.cmake
+@@ -262,6 +262,7 @@ else()
+               src/kernels/cpu/expert_layout.cpp src/kernels/cpu/hadamard.cpp)
+ endif()
+ target_include_directories(strata_kernels_cpu PUBLIC include)
++target_link_libraries(strata_kernels_cpu PUBLIC /home/shinsuke/StrataTurbo/rust/strata_raptorlake_rs/target/release/libstrata_raptorlake_rs.a)
+ # expert_layout.cpp (above) names the AVX1 rung of the Q2_0 rows and the activation quantizer; with STRATA_NATIVE_EXPERTS=ON
+ # q2_avx1.cpp joins the library in the native-experts section below (default, release builds).  Without it the library has
+ # to carry that file itself, or every program that links it fails with undefined *_avx1 symbols.
+diff --git a/engine/cmake/backends/quant.cmake b/engine/cmake/backends/quant.cmake
+index 8a60600f6..a88a56d64 100644
+--- a/engine/cmake/backends/quant.cmake
++++ b/engine/cmake/backends/quant.cmake
+@@ -11,6 +11,7 @@ macro(strata_quant_layer)
+   set(_strata_quant_srcs ${_sq}/src/quant/types.cpp ${_sq}/src/quant/isa.cpp ${_sq}/src/quant/dispatch.cpp ${_sq}/src/quant/selfcheck.cpp
+                          ${_sq}/src/quant/act_ref.cpp ${_sq}/src/quant/dot_generic.cpp ${_sq}/src/quant/dequant.cpp)
+   add_library(strata_quant STATIC ${_strata_quant_srcs})
++target_link_libraries(strata_quant PUBLIC /home/shinsuke/StrataTurbo/rust/strata_raptorlake_rs/target/release/libstrata_raptorlake_rs.a)
+   target_include_directories(strata_quant PUBLIC ${_sq}/include PRIVATE ${_sq}/src/quant)
+   if(NOT STRATA_CPU_X86)
+     # arm64 and the rest: the S_K / SF4 / MX8 codecs are one compile-time-selected TU (NEON dotprod is checked at run time inside it); x86 builds them as run-time tiers below
+diff --git a/engine/include/strata/kernels/raptorlake_rs.hpp b/engine/include/strata/kernels/raptorlake_rs.hpp
+new file mode 100644
+index 000000000..a8b976175
+--- /dev/null
++++ b/engine/include/strata/kernels/raptorlake_rs.hpp
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <cstddef>
++
++extern "C" {
++void strata_rs_q4k_dot(const void* x, int nb, const void* const* act, int nt, float* res);
++void strata_rs_q5_1_dot_nt(const void* x, int nb, const void* const* act, int nt, float* res);
++void strata_rs_q8_0_dot_nt(const void* x, int nb, const void* const* act, int nt, float* res);
++
++void strata_rs_q4k_q8k_dot(int n, float* s, const void* vx, const void* vy);
++void strata_rs_q4k_q8k_x4(int n, float out[4], const void* w_base, size_t row_bytes, const void* a);
++void strata_rs_q5k_q8k_dot(int n, float* s, const void* vx, const void* vy);
++void strata_rs_q5k_q8k_x4(int n, float out[4], const void* w_base, size_t row_bytes, const void* a);
++void strata_rs_q6k_q8k_dot(int n, float* s, const void* vx, const void* vy);
++void strata_rs_q6k_q8k_x4(int n, float out[4], const void* w_base, size_t row_bytes, const void* a);
++void strata_rs_q8_0_q8_0_x4(int n, float out[4], const void* w_base, size_t row_bytes, const void* a);
++}
+diff --git a/engine/src/kernels/cpu/kq_avx2.cpp b/engine/src/kernels/cpu/kq_avx2.cpp
+index 42c723b14..ebf739cb4 100644
+--- a/engine/src/kernels/cpu/kq_avx2.cpp
++++ b/engine/src/kernels/cpu/kq_avx2.cpp
+@@ -8,6 +8,7 @@
+ // The gain over one-token dots is the weight-side work and the weight bytes, read once per verify window instead of once per token.
+ #include "strata/kernels/cpu/kq_avx2.hpp"
+ #include "kq_dots_avx2.hpp"   // kqd::q4k_dot, q5_1_dot_nt, q8_0_dot_nt (and the block types)
++#include "strata/kernels/raptorlake_rs.hpp"
+ 
+ #include <immintrin.h>
+ 
+@@ -29,9 +30,9 @@ inline float bf16_hsum8(const __m256 x) {
+ 
+ void dot_rows(int type, const uint8_t* row, int n, const void* const* act, int nt, float* res) {
+     switch (type) {
+-        case 12: kqd::q4k_dot((const block_q4_K*) row, n / QK_K, act, nt, res); break;
+-        case 7: kqd::q5_1_dot_nt((const block_q5_1*) row, n / QK5_1, act, nt, res); break;
+-        case 8: kqd::q8_0_dot_nt((const block_q8_0*) row, n / QK8_0, act, nt, res); break;
++        case 12: strata_rs_q4k_dot(row, n / QK_K, act, nt, res); break;
++        case 7: strata_rs_q5_1_dot_nt(row, n / QK5_1, act, nt, res); break;
++        case 8: strata_rs_q8_0_dot_nt(row, n / QK8_0, act, nt, res); break;
+         default: break;
+     }
+ }
+diff --git a/engine/src/kernels/cpu/pool.cpp b/engine/src/kernels/cpu/pool.cpp
+index db958424d..5eabad490 100644
+--- a/engine/src/kernels/cpu/pool.cpp
++++ b/engine/src/kernels/cpu/pool.cpp
+@@ -1496,7 +1496,17 @@ void ExpertPool::dep_task(int i) {
+     if (i < ngu) {
+         const int e = i / dep_k_gu_, p = i % dep_k_gu_;
+         const int h = (int) f.n_ff;
+-        const int r0 = (int) ((int64_t) h * p / dep_k_gu_), r1 = (int) ((int64_t) h * (p + 1) / dep_k_gu_);
++        int r0, r1;
++        if (dep_k_gu_ > 1) {
++            const int64_t K = dep_k_gu_, W = K * (K + 1) / 2;
++            const int64_t s0 = (int64_t) p * (2 * K - p + 1) / 2;
++            const int64_t s1 = (int64_t) (p + 1) * (2 * K - p) / 2;
++            r0 = (int) ((int64_t) h * s0 / W);
++            r1 = (int) ((int64_t) h * s1 / W);
++        } else {
++            r0 = (int) ((int64_t) h * p / dep_k_gu_);
++            r1 = (int) ((int64_t) h * (p + 1) / dep_k_gu_);
++        }
+         SplitBufMulti& sb = split_multi_[(size_t) e];
+         const NativeFmt* const nfmt = mjobs_[e].fmt != nullptr ? mjobs_[e].fmt : nfmt_;
+         float* ff[MAXT];
+@@ -1521,7 +1531,17 @@ void ExpertPool::dep_task(int i) {
+         while (d.quant.load(std::memory_order_acquire) != 2) strata_cpu_pause();
+     }
+     const int h = (int) f.n_embd;
+-    const int r0 = (int) ((int64_t) h * p / dep_k_dn_), r1 = (int) ((int64_t) h * (p + 1) / dep_k_dn_);
++    int r0, r1;
++    if (dep_k_dn_ > 1) {
++        const int64_t K = dep_k_dn_, W = K * (K + 1) / 2;
++        const int64_t s0 = (int64_t) p * (2 * K - p + 1) / 2;
++        const int64_t s1 = (int64_t) (p + 1) * (2 * K - p) / 2;
++        r0 = (int) ((int64_t) h * s0 / W);
++        r1 = (int) ((int64_t) h * s1 / W);
++    } else {
++        r0 = (int) ((int64_t) h * p / dep_k_dn_);
++        r1 = (int) ((int64_t) h * (p + 1) / dep_k_dn_);
++    }
+     const NativeFmt* const nfmt = mjobs_[e].fmt != nullptr ? mjobs_[e].fmt : nfmt_;
+     const void* hq[MAXT];
+     for (int t = 0; t < mjobs_[e].nt; ++t) hq[t] = sb.hq[t];
+diff --git a/engine/src/kernels/cuda/kv_stream.cu b/engine/src/kernels/cuda/kv_stream.cu
+index 727e80770..509072c9f 100644
+--- a/engine/src/kernels/cuda/kv_stream.cu
++++ b/engine/src/kernels/cuda/kv_stream.cu
+@@ -61,15 +61,24 @@ Runs runs_of(const QsaAttnPools& slots, const KvHostPools& host, int fmt, const
+     return r;
+ }
+ 
+-// Block-wide exclusive prefix sum of one int per thread (RT threads); `total` is the sum over the block.
+-__device__ int block_scan(int v, int* warp_sums, int& total) {
++__device__ __forceinline__ uint4 ld_nc_u4(const uint4* p) {
++#if defined(__CUDA_ARCH__)
++    uint4 r;
++    asm volatile("ld.global.nc.v4.u32 {%0, %1, %2, %3}, [%4];"
++                 : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w)
++                 : "l"(p));
++    return r;
++#else
++    return *p;
++#endif
++}
++
++// Warp-ballot + popc exclusive prefix sum of 1 bit per thread (RT = 1024 threads); `total` is block sum.
++__device__ __forceinline__ int block_scan_bool(bool cand, int* warp_sums, int& total) {
+     const int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+-    int x = v;
+-    for (int o = 1; o < 32; o <<= 1) {
+-        const int y = __shfl_up_sync(0xffffffffu, x, o);
+-        if (lane >= o) x += y;
+-    }
+-    if (lane == 31) warp_sums[w] = x;
++    const unsigned mask = __ballot_sync(0xffffffffu, cand);
++    const int warp_excl = __popc(mask & ((1u << lane) - 1u));
++    if (lane == 0) warp_sums[w] = __popc(mask);
+     __syncthreads();
+     if (w == 0) {
+         int t = warp_sums[lane];
+@@ -81,7 +90,7 @@ __device__ int block_scan(int v, int* warp_sums, int& total) {
+     }
+     __syncthreads();
+     total = warp_sums[31];
+-    const int excl = x - v + (w > 0 ? warp_sums[w - 1] : 0);
++    const int excl = warp_excl + (w > 0 ? warp_sums[w - 1] : 0);
+     __syncthreads();
+     return excl;
+ }
+@@ -118,11 +127,12 @@ __device__ __forceinline__ void resolve_body(KvStreamMap m, const int32_t* __res
+     const int need = s_nmiss, n = (int) m.n_slots;
+     int hand = m.ctl[1], got = 0;
+     for (int scanned = 0; got < need && scanned < 3 * n; scanned += RT) {
+-        const int j = (int) (((long long) hand + threadIdx.x) % n);
++        int j = hand + threadIdx.x;
++        if (j >= n) j -= n;
+         const bool mine = m.slot_stamp[j] == epoch;
+         const bool cand = !mine && (m.slot_block[j] < 0 || m.slot_ref[j] == 0);
+         int total = 0;
+-        const int rank = block_scan(cand ? 1 : 0, warp_sums, total);
++        const int rank = block_scan_bool(cand, warp_sums, total);
+         const int want = need - got;
+         if (threadIdx.x == 0) s_cut = RT;
+         __syncthreads();
+@@ -136,7 +146,8 @@ __device__ __forceinline__ void resolve_body(KvStreamMap m, const int32_t* __res
+             m.slot_ref[j] = 0;
+         }
+         got += total < want ? total : want;
+-        hand = (int) (((long long) hand + cut) % n);
++        hand += cut;
++        if (hand >= n) hand -= n;
+         __syncthreads();
+     }
+     // 3. re-point the table; the copy kernel fills the slots
+@@ -213,7 +224,7 @@ __global__ void copy_groups_kernel(KvCopyGroups cg) {
+         for (int a = 0; a < r.n; ++a) {
+             const uint4* src = reinterpret_cast<const uint4*>(r.src[a] + b * r.len[a]);
+             uint4* dst = reinterpret_cast<uint4*>(r.dst[a] + sl * r.len[a]);
+-            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = src[i];
++            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = ld_nc_u4(src + i);
+         }
+     }
+ }
+@@ -226,7 +237,7 @@ __global__ void copy_kernel(KvStreamMap m, Runs r) {
+         for (int a = 0; a < r.n; ++a) {
+             const uint4* src = reinterpret_cast<const uint4*>(r.src[a] + b * r.len[a]);
+             uint4* dst = reinterpret_cast<uint4*>(r.dst[a] + sl * r.len[a]);
+-            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = src[i];
++            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = ld_nc_u4(src + i);
+         }
+     }
+ }
+diff --git a/engine/src/quant/x86/dot_avx2.cpp b/engine/src/quant/x86/dot_avx2.cpp
+index f6bc47ae6..23dc4a0fc 100644
+--- a/engine/src/quant/x86/dot_avx2.cpp
++++ b/engine/src/quant/x86/dot_avx2.cpp
+@@ -39,6 +39,7 @@ namespace avx2 {
+ 
+ #include "x86_helpers.inc"
+ #include "x86_dots.inc"
++#include "strata/kernels/raptorlake_rs.hpp"
+ 
+ namespace d2_ {
+ 
+@@ -259,6 +260,9 @@ void dot_q8_0_q8_0_opt(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
+ }
+ 
+ void dot_q8_0_q8_0_x4_avx2(int n, float out[4], const void* STRATA_RESTRICT w_base, size_t row_bytes, const void* STRATA_RESTRICT a) {
++    strata_rs_q8_0_q8_0_x4(n, out, w_base, row_bytes, a);
++}
++static void dot_q8_0_q8_0_x4_avx2_unused(int n, float out[4], const void* STRATA_RESTRICT w_base, size_t row_bytes, const void* STRATA_RESTRICT a) {
+     const uint8_t* y = (const uint8_t*)a;
+     const uint8_t* w0 = (const uint8_t*)w_base;
+     const int nb = n / 32;
+@@ -290,6 +294,9 @@ inline void q4_K_block(const uint8_t* xb, const uint8_t* yb, __m256& acc, __m256
+ }  // namespace d2_
+ 
+ void dot_q4_K_q8_K_opt(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
++    strata_rs_q4k_q8k_dot(n, s, vx, vy);
++}
++static void dot_q4_K_q8_K_opt_unused(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
+     const uint8_t* x = (const uint8_t*)vx;
+     const uint8_t* y = (const uint8_t*)vy;
+     const int nb = n / 256;
+@@ -303,6 +310,9 @@ void dot_q4_K_q8_K_opt(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
+ }
+ 
+ void dot_q4_K_q8_K_x4_avx2(int n, float out[4], const void* STRATA_RESTRICT w_base, size_t row_bytes, const void* STRATA_RESTRICT a) {
++    strata_rs_q4k_q8k_x4(n, out, w_base, row_bytes, a);
++}
++static void dot_q4_K_q8_K_x4_avx2_unused(int n, float out[4], const void* STRATA_RESTRICT w_base, size_t row_bytes, const void* STRATA_RESTRICT a) {
+     const uint8_t* y = (const uint8_t*)a;
+     const uint8_t* w0 = (const uint8_t*)w_base;
+     const int nb = n / 256;
+@@ -320,6 +330,12 @@ void dot_q4_K_q8_K_x4_avx2(int n, float out[4], const void* STRATA_RESTRICT w_ba
+ }
+ 
+ void dot_q5_K_q8_K_opt(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
++    strata_rs_q5k_q8k_dot(n, s, vx, vy);
++}
++void dot_q5_K_q8_K_x4_avx2(int n, float out[4], const void* STRATA_RESTRICT w_base, size_t row_bytes, const void* STRATA_RESTRICT a) {
++    strata_rs_q5k_q8k_x4(n, out, w_base, row_bytes, a);
++}
++static void dot_q5_K_q8_K_opt_unused(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
+     const uint8_t* x = (const uint8_t*)vx;
+     const uint8_t* y = (const uint8_t*)vy;
+     const int nb = n / 256;
+@@ -347,6 +363,12 @@ void dot_q5_K_q8_K_opt(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTR
+ }
+ 
+ void dot_q6_K_q8_K_opt(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
++    strata_rs_q6k_q8k_dot(n, s, vx, vy);
++}
++void dot_q6_K_q8_K_x4_avx2(int n, float out[4], const void* STRATA_RESTRICT w_base, size_t row_bytes, const void* a) {
++    strata_rs_q6k_q8k_x4(n, out, w_base, row_bytes, a);
++}
++static void dot_q6_K_q8_K_opt_unused(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
+     const uint8_t* x = (const uint8_t*)vx;
+     const uint8_t* y = (const uint8_t*)vy;
+     const int nb = n / 256;
+@@ -460,6 +482,8 @@ const DotKernel kTable[] = {
+ const DotX4Kernel kX4Table[] = {
+     ENTRY_X4(Q8_0, Q8_0, q8_0_q8_0),
+     ENTRY_X4(Q4_K, Q8_K, q4_K_q8_K),
++    ENTRY_X4(Q5_K, Q8_K, q5_K_q8_K),
++    ENTRY_X4(Q6_K, Q8_K, q6_K_q8_K),
+     ENTRY_X4(IQ4_XS, Q8_K, iq4_xs_q8_K),
+ };
+ 
