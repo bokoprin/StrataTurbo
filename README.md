@@ -26,6 +26,13 @@ NVIDIA GeForce **RTX 4080 16GB (`sm_89`)** + **Intel Raptor Lake** 環境向け�
 | **93.7K tokens** | **6,325.3 tok/s** | **220.3 tok/s** *(最大 321.8)* | Expert Hit ~95% / KV VRAM Hit ~90% |
 | **132.2K tokens** | **4,397.5 tok/s** | **249.5 tok/s** | KV Hit **90.02%**（RAM 転送 107.4 MiB） |
 
+### 10問実戦ベンチマーク（`bench/bench_10q.py`, 日本語解説・新規コード生成・長文 Needle 10/10 PASS）
+
+| 問 | 種別 | 入力 tok | 出力 tok | Prefill | Decode |
+|---|---|---:|---:|---:|---:|
+| **Q1〜Q5** | 短文 5問平均（Rust / CUDA / Python / SQL / 日本語解説） | 47〜56 | 280 | 222.0 tok/s | **160.0 tok/s** *(Q3 CUDA: 196.6)* |
+| **Q6〜Q10** | 中〜超長文 5問（4.3K〜98.3K, Needle + 日本語要約） | 4,340〜98,262 | 220 | **最大 7,036.2 tok/s** *(63.3K)* | **163.8 tok/s** *(全10問平均 161.9)* |
+
 ---
 
 ## 過去実績（Strata `v0.2.21` / Qwen3.8-Flash-Next-UD-IQ3_XXS）
