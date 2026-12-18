@@ -1,0 +1,20 @@
+[Unit]
+Description=Strata Mistral 5 NemoChonk-Nano-95B API (BF16+MXFP4+MTP+Vision)
+Conflicts=strata-llm.service
+After=strata-llm.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/StrataTurbo
+Environment=CUDA_HOME=/usr/local/cuda-12.8
+Environment=LD_LIBRARY_PATH=/usr/local/cuda-12.8/lib64
+LimitMEMLOCK=infinity
+ExecStart=%h/StrataTurbo/scripts/run_nemochonk_mxfp4.sh
+Restart=no
+KillMode=control-group
+TimeoutStopSec=120
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

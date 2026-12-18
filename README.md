@@ -143,3 +143,13 @@ bash scripts/rollback_baseline.sh
   - `STRATA_TURBO_GUIDED=1` は、`STRATA_POOL_DEP=1`（既定 ON）・非静的分割・非 NUMA 構成の `dep_task` においてタスク番号に応じた累積重み傾斜分割（序盤大きく・終盤細かく）を有効にします（P/E コアを直接識別して割り当てるものではありません）。
 - **PGO ビルド（任意）**:
   - `--pgo-gen <dir>` で採取した実トラフィックの `.gcda` を `--pgo-use <dir>` に渡します（旧バージョンのプロファイル流用は不可）。
+
+---
+
+## Mistral 5 NemoChonk-Nano-95B（PR #10138 / 公式 BF16+MXFP4 + MTP + Vision）
+
+Strata [PR #10138](https://github.com/Niko1221/Strata/pull/10138) を取り込み、RTX 4080 (16GB) + 64 GiB RAM 環境で公式 `mistralai/NemoChonk-Nano-95B-A7B-Preview`（BF16+MXFP4 + MTP `d=2` + Pixtral Vision）を動作させています。
+
+- **ビルド & テスト**: `bash scripts/build_nemochonk_rtx4080.sh --test`（`nc_unit_test` 全件 PASS）
+- **起動**: `bash scripts/run_nemochonk_mxfp4.sh`（または `systemctl --user start strata-nemochonk.service`）
+- **実測結果**: 16問厳密品質テスト **15/16 PASS (93.8%)**, 中央値 **58.97 tok/s**（最大 **66.6 tok/s**）, VRAM 空き `439 MiB`, RAM 空き `11 GiB`。詳細は [docs/nemochonk_mxfp4_report.md](docs/nemochonk_mxfp4_report.md) を参照。
