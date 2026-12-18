@@ -449,7 +449,7 @@ index 000000000..17c0a0ea2
 +
 +}  // namespace strata::nemochonk
 diff --git a/engine/src/nemochonk/nc_engine.cu b/engine/src/nemochonk/nc_engine.cu
-index 479db184d..21262bf74 100644
+index 479db184d..eb9822264 100644
 --- a/engine/src/nemochonk/nc_engine.cu
 +++ b/engine/src/nemochonk/nc_engine.cu
 @@ -605,9 +605,9 @@ struct NcEngine::Impl {
@@ -465,7 +465,199 @@ index 479db184d..21262bf74 100644
          return (bool)f;
      }
  
-@@ -2765,8 +2765,9 @@ NcEngine::~NcEngine() { unload(); }
+@@ -966,6 +966,123 @@ struct NcEngine::Impl {
+         return true;
+     }
+ 
++
++    static int dense_fp8_mode() {
++        const char* env = std::getenv("STRATA_DENSE_FP8");
++        if (!env || !env[0]) return 1; // default: selective FP8-E4M3 (preserves router/indexer/gdp-gates/mtp/latent-proj)
++        if (env[0] == '0') return 0;
++        if (env[0] == '2') return 2;   // conservative: output_head + dense_ffn + shared_experts only
++        return 1;
++    }
++
++    static bool should_quantize_dense_fp8(const std::string& name, int K) {
++        const int mode = dense_fp8_mode();
++        if (mode <= 0 || (K & 31) != 0) return false;
++        // Always keep sensitive / small layers in BF16 for routing, recurrence, and MTP accuracy
++        if (name.find("mtp_layers.") != std::string::npos) return false;
++        if (name.find(".gate.weight") != std::string::npos) return false;
++        if (name.find(".indexer.") != std::string::npos) return false;
++        if (name.find(".decay.") != std::string::npos || name.find("w_decay") != std::string::npos) return false;
++        if (name.find(".beta.") != std::string::npos || name.find("w_beta") != std::string::npos) return false;
++        if (name.find("routed_expert_down_proj") != std::string::npos ||
++            name.find("routed_expert_up_proj") != std::string::npos) return false;
++        if (name.find("tok_embeddings") != std::string::npos) return false;
++        if (mode == 2) {
++            return (name == "output.weight" ||
++                    name.find(".shared_experts.") != std::string::npos ||
++                    name.find(".ffn.ffn.") != std::string::npos);
++        }
++        return true;
++    }
++
++    static inline uint8_t f32_to_fp8_e4m3fn(float x) {
++        if (x == 0.0f) return 0u;
++        uint8_t sign = (x < 0.0f) ? 0x80u : 0x00u;
++        float ax = std::fabs(x);
++        if (ax >= 448.0f) return (uint8_t)(sign | 0x7Eu); // max finite E4M3FN = 448.0 (0x7F is NaN)
++        if (ax < (1.0f / 1024.0f)) return sign;            // underflow to signed zero
++        if (ax < (1.0f / 64.0f)) {
++            // Subnormal: value = m / 512.0f, m in [0..7]
++            int m = (int)std::nearbyintf(ax * 512.0f);
++            if (m >= 8) return (uint8_t)(sign | 0x08u);    // promote to min normal (e=1, m=0)
++            if (m <= 0) return sign;
++            return (uint8_t)(sign | (uint8_t)m);
++        }
++        uint32_t bits;
++        std::memcpy(&bits, &ax, 4);
++        int exp_f32 = (int)((bits >> 23) & 0xFFu) - 127;
++        uint32_t mant = bits & 0x7FFFFFu;
++        // Round-to-nearest-even from 23-bit mantissa to 3-bit mantissa
++        uint32_t m3 = mant >> 20;
++        uint32_t rem = mant & 0xFFFFFu;
++        if (rem > 0x80000u || (rem == 0x80000u && (m3 & 1u))) {
++            m3++;
++            if (m3 >= 8u) { m3 = 0u; exp_f32++; }
++        }
++        int e4 = exp_f32 + 7;
++        if (e4 <= 0) return sign;
++        if (e4 > 15 || (e4 == 15 && m3 >= 7u)) return (uint8_t)(sign | 0x7Eu);
++        return (uint8_t)(sign | ((uint8_t)e4 << 3) | (uint8_t)m3);
++    }
++
++    static void quantize_bf16_to_fp8_b32(const uint16_t* src, int N, int K,
++                                         uint8_t* dst_fp8, uint8_t* dst_e8m0) {
++        const int nb = K >> 5;
++        auto worker = [&](int r0, int r1) {
++            for (int r = r0; r < r1; ++r) {
++                const uint16_t* srow = src + (size_t)r * (size_t)K;
++                uint8_t* frow = dst_fp8 + (size_t)r * (size_t)K;
++                uint8_t* erow = dst_e8m0 + (size_t)r * (size_t)nb;
++                for (int b = 0; b < nb; ++b) {
++                    const uint16_t* sb = srow + ((size_t)b << 5);
++                    float vals[32];
++                    float amax = 0.0f;
++                    for (int i = 0; i < 32; ++i) {
++                        uint32_t u = (uint32_t)sb[i] << 16;
++                        float v;
++                        std::memcpy(&v, &u, 4);
++                        vals[i] = v;
++                        float av = std::fabs(v);
++                        if (av > amax) amax = av;
++                    }
++                    if (amax <= 0.0f) {
++                        erow[b] = 0u;
++                        std::memset(frow + ((size_t)b << 5), 0, 32);
++                        continue;
++                    }
++                    float req = amax * (1.0f / 448.0f);
++                    uint32_t rbits;
++                    std::memcpy(&rbits, &req, 4);
++                    int exp = (int)((rbits >> 23) & 0xFFu);
++                    if ((rbits & 0x7FFFFFu) != 0u) exp++; // ceil to next power-of-two so amax/scale <= 448
++                    if (exp < 1) exp = 1;
++                    if (exp > 254) exp = 254;
++                    erow[b] = (uint8_t)exp;
++                    uint32_t inv_bits = (uint32_t)(254 - exp) << 23;
++                    float inv_s;
++                    std::memcpy(&inv_s, &inv_bits, 4);
++                    uint8_t* fb = frow + ((size_t)b << 5);
++                    for (int i = 0; i < 32; ++i) {
++                        fb[i] = f32_to_fp8_e4m3fn(vals[i] * inv_s);
++                    }
++                }
++            }
++        };
++        const int n_thr = (N >= 256) ? std::min(16, std::max(1, (int)std::thread::hardware_concurrency() / 2)) : 1;
++        if (n_thr <= 1) {
++            worker(0, N);
++        } else {
++            std::vector<std::thread> thrs;
++            thrs.reserve((size_t)n_thr);
++            for (int t = 0; t < n_thr; ++t) {
++                int r0 = (int)((int64_t)N * t / n_thr);
++                int r1 = (int)((int64_t)N * (t + 1) / n_thr);
++                thrs.emplace_back(worker, r0, r1);
++            }
++            for (auto& th : thrs) th.join();
++        }
++    }
++
+     bool upload_linear(GpuCtx& g, const std::string& weight_name, int N, int K, NcLinearWeight& out, std::string& err,
+                        bool track_prefill_deq = true) {
+         out = NcLinearWeight{};
+@@ -979,6 +1096,26 @@ struct NcEngine::Impl {
+         if (!loc) { err = "missing linear weight: " + weight_name; return false; }
+ 
+         if (loc->dtype == "BF16") {
++            if (should_quantize_dense_fp8(weight_name, K)) {
++                const size_t elems = (size_t)N * (size_t)K;
++                const size_t sbytes = (size_t)N * (size_t)(K >> 5);
++                std::vector<uint16_t> buf(elems);
++                if (!st.read_bf16(weight_name, buf.data(), elems, err)) return false;
++                if (!apply_qscale_if_present(weight_name, N, K, buf.data(), err)) return false;
++                std::vector<uint8_t> wbuf(elems);
++                std::vector<uint8_t> sbuf(sbytes);
++                quantize_bf16_to_fp8_b32(buf.data(), N, K, wbuf.data(), sbuf.data());
++                out.qtype = NcQuantType::FP8_B32;
++                out.is_fp8 = true;
++                fp8_linear_count++;
++                if (track_prefill_deq) g.max_fp8_elems = std::max(g.max_fp8_elems, elems);
++                out.fp8  = g.dev_alloc<uint8_t>(elems, err);
++                out.e8m0 = g.dev_alloc<uint8_t>(sbytes, err);
++                if (!out.fp8 || !out.e8m0) return false;
++                NC_CUDA_CHECK(cudaMemcpy(out.fp8,  wbuf.data(), elems,  cudaMemcpyHostToDevice));
++                NC_CUDA_CHECK(cudaMemcpy(out.e8m0, sbuf.data(), sbytes, cudaMemcpyHostToDevice));
++                return true;
++            }
+             out.qtype = NcQuantType::BF16;
+             out.is_fp8 = false;
+             if (find_qscale_tensor(weight_name)) {
+@@ -1068,6 +1205,15 @@ struct NcEngine::Impl {
+         g.max_linear_io    = std::max(g.max_linear_io, (size_t)(total_N + K));
+ 
+         if (is_bf16) {
++            int n_fp8_eligible = 0;
++            for (const auto& it : items) {
++                if (should_quantize_dense_fp8(it.first, K)) n_fp8_eligible++;
++            }
++            // If mixed (e.g. QKV + indexer or QKV + GDP decay/beta), fall back to individual upload_linear
++            // so large projections get FP8 while sensitive sub-layers stay in BF16.
++            if (n_fp8_eligible > 0 && n_fp8_eligible < (int)items.size()) {
++                return true; // stacked=false -> caller uploads individually
++            }
+             std::vector<uint16_t> buf((size_t)total_N * (size_t)K);
+             size_t row_off = 0;
+             for (const auto& it : items) {
+@@ -1077,6 +1223,24 @@ struct NcEngine::Impl {
+                 if (!apply_qscale_if_present(it.first, it.second, K, dst, err)) return false;
+                 row_off += (size_t)it.second;
+             }
++            if (n_fp8_eligible == (int)items.size()) {
++                const size_t wbytes = (size_t)total_N * (size_t)K;
++                const size_t sbytes = (size_t)total_N * (size_t)(K >> 5);
++                std::vector<uint8_t> wbuf(wbytes);
++                std::vector<uint8_t> sbuf(sbytes);
++                quantize_bf16_to_fp8_b32(buf.data(), total_N, K, wbuf.data(), sbuf.data());
++                out.qtype = NcQuantType::FP8_B32;
++                out.is_fp8 = true;
++                fp8_linear_count += (int)items.size();
++                g.max_fp8_elems = std::max(g.max_fp8_elems, wbytes);
++                out.fp8  = g.dev_alloc<uint8_t>(wbytes, err);
++                out.e8m0 = g.dev_alloc<uint8_t>(sbytes, err);
++                if (!out.fp8 || !out.e8m0) return false;
++                NC_CUDA_CHECK(cudaMemcpy(out.fp8,  wbuf.data(), wbytes, cudaMemcpyHostToDevice));
++                NC_CUDA_CHECK(cudaMemcpy(out.e8m0, sbuf.data(), sbytes, cudaMemcpyHostToDevice));
++                stacked = true;
++                return true;
++            }
+             out.bf16 = g.dev_alloc<__nv_bfloat16>((size_t)total_N * (size_t)K, err);
+             if (!out.bf16) return false;
+             NC_CUDA_CHECK(cudaMemcpy(out.bf16, buf.data(), (size_t)total_N * (size_t)K * 2, cudaMemcpyHostToDevice));
+@@ -2765,8 +2929,9 @@ NcEngine::~NcEngine() { unload(); }
  void NcEngine::unload() {
      if (!impl_) return;
      if (!impl_->eprof_path.empty() && cfg_.num_moe_layers > 0 && cfg_.num_experts > 0) {
@@ -477,7 +669,7 @@ index 479db184d..21262bf74 100644
          bool any_new = false;
          int moe_idx = 0;
          for (const auto& bw : impl_->blocks) {
-@@ -2781,7 +2782,15 @@ void NcEngine::unload() {
+@@ -2781,7 +2946,15 @@ void NcEngine::unload() {
              }
              moe_idx++;
          }
@@ -494,7 +686,7 @@ index 479db184d..21262bf74 100644
      }
      impl_->eprof_path.clear();
      impl_->eprof_counts.clear();
-@@ -3507,7 +3516,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3507,7 +3680,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
      }
  
      impl_->eprof_path = Impl::resolve_eprof_path(opts);
@@ -504,7 +696,7 @@ index 479db184d..21262bf74 100644
  
      int total_vram_exp = 0;
      int total_peer_exp = 0;
-@@ -3531,7 +3541,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3531,7 +3705,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
                  gpu_moes.push_back({&impl_->blocks[(size_t)b].moe, blk_moe_idx[(size_t)b]});
              }
          }
@@ -513,7 +705,7 @@ index 479db184d..21262bf74 100644
  
          size_t reserve_b = (size_t)(opts.vram_reserve_gib * 1024.0 * 1024.0 * 1024.0);
          size_t avail_b = (free_b > reserve_b) ? (free_b - reserve_b) : 0;
-@@ -3574,7 +3584,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3574,7 +3748,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
          for (auto& pr : gpu_moes) {
              MoeLayerWeights* mp = pr.first;
              const int mi = pr.second;
