@@ -1,0 +1,186 @@
+{
+  "tag": "nemochonk-mxfp4-layer-major",
+  "timestamp": "2026-12-19T08:21:08+0900",
+  "passed": 16,
+  "total": 16,
+  "pass_rate_pct": 100.0,
+  "median_decode_tok_s": 78.25,
+  "results": [
+    {
+      "id": "A1_cpp_lru",
+      "category": "cpp",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 87.2492,
+      "prefill_tok_s": 146.634,
+      "predicted_n": 209,
+      "output_hash": "9d99d4721388",
+      "output": "```cpp\n#include <unordered_map>\n#include <list>\n\nclass LRUCache {\nprivate:\n    int capacity;\n    std::list<std::pair<int, int>> cache; // {key, value}\n    std::unordered_map<int, std::list<std::pair<int, int>>::iterator> map;\n\npublic:\n    LRUCache(int capacity) : capacity(capacity) {}\n\n    int get(int key) {\n        if (map.find(key) == map.end()) {\n            return -1;\n        }\n        cache.splice(cache.begin(), cache, map[key]);\n        return map[key]->second;\n    }\n\n    void put(int key, int value) {\n        if (map.find(key) != map.end()) {\n            cache.erase(map[key]);\n        } else if (cache.size() == capacity) {\n            int lru_key = cache.back().first;\n            map.erase(lru_key);\n            cache.pop_back();\n        }\n        cache.emplace_front(key, value);\n        map[key] = cache.begin();\n    }\n};\n```"
+    },
+    {
+      "id": "A2_cpp_intervals",
+      "category": "cpp",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 99.0797,
+      "prefill_tok_s": 210.775,
+      "predicted_n": 144,
+      "output_hash": "065783d11696",
+      "output": "```cpp\n#include <vector>\n#include <utility>\n#include <algorithm>\n\nusing namespace std;\n\nvector<pair<int,int>> merge_intervals(vector<pair<int,int>> intervals) {\n    if (intervals.empty()) return {};\n\n    sort(intervals.begin(), intervals.end());\n\n    vector<pair<int,int>> merged;\n    merged.push_back(intervals[0]);\n\n    for (size_t i = 1; i < intervals.size(); ++i) {\n        auto& last = merged.back();\n        if (intervals[i].first <= last.second) {\n            last.second = max(last.second, intervals[i].second);\n        } else {\n            merged.push_back(intervals[i]);\n        }\n    }\n\n    return merged;\n}\n```"
+    },
+    {
+      "id": "A3_cpp_queue",
+      "category": "cpp",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 95.4002,
+      "prefill_tok_s": 219.679,
+      "predicted_n": 176,
+      "output_hash": "d401eb15f182",
+      "output": "```cpp\n#include <mutex>\n#include <condition_variable>\n#include <queue>\n#include <cstddef>\n\nclass BoundedQueue {\npublic:\n    explicit BoundedQueue(std::size_t cap) : capacity_(cap) {}\n\n    bool try_push(int v) {\n        std::lock_guard<std::mutex> lock(mutex_);\n        if (queue_.size() >= capacity_) {\n            return false;\n        }\n        queue_.push(v);\n        return true;\n    }\n\n    bool try_pop(int& out) {\n        std::lock_guard<std::mutex> lock(mutex_);\n        if (queue_.empty()) {\n            return false;\n        }\n        out = queue_.front();\n        queue_.pop();\n        return true;\n    }\n\nprivate:\n    std::size_t capacity_;\n    std::queue<int> queue_;\n    std::mutex mutex_;\n};\n```"
+    },
+    {
+      "id": "A4_cpp_parse",
+      "category": "cpp",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 78.8092,
+      "prefill_tok_s": 217.687,
+      "predicted_n": 190,
+      "output_hash": "81f9cb647efe",
+      "output": "```cpp\n#include <vector>\n#include <string>\n#include <sstream>\n#include <cctype>\n\nusing namespace std;\n\nvector<int> parse_csv_ints(const string& s) {\n    vector<int> result;\n    stringstream ss(s);\n    string segment;\n\n    while (getline(ss, segment, ',')) {\n        // Trim whitespace\n        size_t start = segment.find_first_not_of(\" \\t\\n\\r\");\n        size_t end = segment.find_last_not_of(\" \\t\\n\\r\");\n\n        if (start == string::npos) {\n            // Segment is all whitespace or empty, skip it\n            continue;\n        }\n\n        string trimmed = segment.substr(start, end - start + 1);\n\n        // Parse the integer\n        try {\n            int value = stoi(trimmed);\n            result.push_back(value);\n        } catch (...) {\n            // Skip invalid segments\n            continue;\n        }\n    }\n\n    return result;\n}\n```"
+    },
+    {
+      "id": "B1_py_dijkstra",
+      "category": "python",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 87.9848,
+      "prefill_tok_s": 215.645,
+      "predicted_n": 166,
+      "output_hash": "be0ab4a02107",
+      "output": "```python\nimport heapq\n\ndef shortest_path(n, edges, src, dst):\n    graph = [[] for _ in range(n)]\n    for u, v, w in edges:\n        graph[u].append((v, w))\n    \n    dist = [float('inf')] * n\n    dist[src] = 0\n    pq = [(0, src)]\n    \n    while pq:\n        d, u = heapq.heappop(pq)\n        if d > dist[u]:\n            continue\n        if u == dst:\n            return d\n        for v, w in graph[u]:\n            nd = d + w\n            if nd < dist[v]:\n                dist[v] = nd\n                heapq.heappush(pq, (nd, v))\n    \n    return -1\n```"
+    },
+    {
+      "id": "B2_py_toposort",
+      "category": "python",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 91.309,
+      "prefill_tok_s": 193.987,
+      "predicted_n": 148,
+      "output_hash": "0f379227b425",
+      "output": "```python\ndef topo_order(n, edges):\n    from collections import deque\n\n    graph = [[] for _ in range(n)]\n    indegree = [0] * n\n\n    for u, v in edges:\n        graph[u].append(v)\n        indegree[v] += 1\n\n    queue = deque([i for i in range(n) if indegree[i] == 0])\n    order = []\n\n    while queue:\n        node = queue.popleft()\n        order.append(node)\n        for neighbor in graph[node]:\n            indegree[neighbor] -= 1\n            if indegree[neighbor] == 0:\n                queue.append(neighbor)\n\n    return order if len(order) == n else None\n```"
+    },
+    {
+      "id": "B3_py_wildcard",
+      "category": "python",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 77.6861,
+      "prefill_tok_s": 196.454,
+      "predicted_n": 163,
+      "output_hash": "1d6d5a1648da",
+      "output": "```python\ndef is_match(s: str, p: str) -> bool:\n    from functools import lru_cache\n\n    @lru_cache(maxsize=None)\n    def dp(i: int, j: int) -> bool:\n        if j == len(p):\n            return i == len(s)\n        if p[j] == '*':\n            # Match zero chars, or consume one char and stay at same pattern index\n            return dp(i, j + 1) or (i < len(s) and dp(i + 1, j))\n        if i < len(s) and (p[j] == '?' or p[j] == s[i]):\n            return dp(i + 1, j + 1)\n        return False\n\n    return dp(0, 0)\n```"
+    },
+    {
+      "id": "B4_py_expr",
+      "category": "python",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 95.5606,
+      "prefill_tok_s": 212.005,
+      "predicted_n": 456,
+      "output_hash": "21f35b4a9013",
+      "output": "```python\ndef eval_expr(expr: str) -> int:\n    def parse_expression(tokens, pos):\n        value, pos = parse_term(tokens, pos)\n        while pos < len(tokens) and tokens[pos] in ('+', '-'):\n            op = tokens[pos]\n            right, pos = parse_term(tokens, pos + 1)\n            if op == '+':\n                value += right\n            else:\n                value -= right\n        return value, pos\n\n    def parse_term(tokens, pos):\n        value, pos = parse_factor(tokens, pos)\n        while pos < len(tokens) and tokens[pos] in ('*', '/'):\n            op = tokens[pos]\n            right, pos = parse_factor(tokens, pos + 1)\n            if op == '*':\n                value *= right\n            else:\n                if right == 0:\n                    raise ZeroDivisionError(\"division by zero\")\n                value = int(value / right)  # truncates toward zero\n        return value, pos\n\n    def parse_factor(tokens, pos):\n        if tokens[pos] == '(':\n            value, pos = parse_expression(tokens, pos + 1)\n            if pos >= len(tokens) or tokens[pos] != ')':\n                raise ValueError(\"missing closing parenthesis\")\n            return value, pos + 1\n        elif tokens[pos].isdigit():\n            return int(tokens[pos]), pos + 1\n        else:\n            raise ValueError(f\"unexpected token: {tokens[pos]}\")\n\n    # Tokenize the expression\n    tokens = []\n    i = 0\n    while i < len(expr):\n        if expr[i].isspace():\n            i += 1\n        elif expr[i].isdigit():\n            j = i\n            while j < len(expr) and expr[j].isdigit():\n                j += 1\n            tokens.append(expr[i:j])\n            i = j\n        elif expr[i] in '+-*/()':\n            tokens.append(expr[i])\n            i += 1\n        else:\n            raise ValueError(f\"invalid character: {expr[i]}\")\n\n    result, pos = parse_expression(tokens, 0)\n    if pos != len(tokens):\n        raise ValueError(\"unexpected trailing tokens\")\n    return result\n```"
+    },
+    {
+      "id": "C1_math_mod",
+      "category": "reasoning",
+      "pass": true,
+      "detail": "expected FINAL: 49, got tail='f 7 repeat every 4 exponents. Because \\\\(2026 \\\\equiv 2 \\\\pmod{4}\\\\),\\n\\n\\\\[\\n7^{2026} \\\\equiv 7^2 = 49 \\\\pmod{100}.\\n\\\\]\\n\\nFINAL: 49'",
+      "decode_tok_s": 69.2796,
+      "prefill_tok_s": 164.896,
+      "predicted_n": 238,
+      "output_hash": "f2b262aaada5",
+      "output": "Since \\(7^4 = 2401 \\equiv 1 \\pmod{100}\\), powers of 7 repeat every 4 exponents. Because \\(2026 \\equiv 2 \\pmod{4}\\),\n\n\\[\n7^{2026} \\equiv 7^2 = 49 \\pmod{100}.\n\\]\n\nFINAL: 49"
+    },
+    {
+      "id": "C2_math_bayes",
+      "category": "reasoning",
+      "pass": true,
+      "detail": "expected FINAL: 16.10%, got tail='95)+0.99(0.05)}\\n=\\\\frac{0.0095}{0.059}\\\\approx 0.161017\\n\\\\]\\n\\nSo the probability is approximately **16.10%**.\\n\\nFINAL: 16.10%'",
+      "decode_tok_s": 70.955,
+      "prefill_tok_s": 248.951,
+      "predicted_n": 253,
+      "output_hash": "de6509dae2aa",
+      "output": "Using Bayes’ theorem:\n\n\\[\nP(D\\mid +)=\\frac{0.01(0.95)}{0.01(0.95)+0.99(0.05)}\n=\\frac{0.0095}{0.059}\\approx 0.161017\n\\]\n\nSo the probability is approximately **16.10%**.\n\nFINAL: 16.10%"
+    },
+    {
+      "id": "C3_logic_puzzle",
+      "category": "reasoning",
+      "pass": true,
+      "detail": "expected FINAL: S4,S2,S1,S3,S5, got tail='FINAL: S4,S2,S1,S3,S5'",
+      "decode_tok_s": 69.4111,
+      "prefill_tok_s": 281.68,
+      "predicted_n": 224,
+      "output_hash": "4ec0c90b3d98",
+      "output": "FINAL: S4,S2,S1,S3,S5"
+    },
+    {
+      "id": "C4_trace_code",
+      "category": "reasoning",
+      "pass": true,
+      "detail": "expected FINAL: 24, got tail='(1, 9) + (2 ^ 8) = 10 + 10 = 20`\\n- `f(3, 4) = f(2, 8) - 1 = 19`\\n- `f(6, 3) = f(3, 4) + (6 ^ 3) = 19 + 5 = 24`\\n\\nFINAL: 24'",
+      "decode_tok_s": 75.2353,
+      "prefill_tok_s": 292.129,
+      "predicted_n": 385,
+      "output_hash": "2f059175d6e8",
+      "output": "- `f(1, 9) = 1 + 9 = 10`\n- `f(2, 8) = f(1, 9) + (2 ^ 8) = 10 + 10 = 20`\n- `f(3, 4) = f(2, 8) - 1 = 19`\n- `f(6, 3) = f(3, 4) + (6 ^ 3) = 19 + 5 = 24`\n\nFINAL: 24"
+    },
+    {
+      "id": "D1_json_schema",
+      "category": "json_ja",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 61.4138,
+      "prefill_tok_s": 195.879,
+      "predicted_n": 81,
+      "output_hash": "efe1d4e01aec",
+      "output": "{\n  \"service\": \"strata-turbo\",\n  \"port\": 18080,\n  \"gpu\": {\n    \"arch\": \"sm_89\",\n    \"vram_gb\": 16\n  },\n  \"flags\": [\n    \"--enable-fast-path\",\n    \"--disable-telemetry\",\n    \"--max-batch-size=64\"\n  ],\n  \"mode\": \"production\"\n}"
+    },
+    {
+      "id": "D2_json_log_extract",
+      "category": "json_ja",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 73.4225,
+      "prefill_tok_s": 382.001,
+      "predicted_n": 33,
+      "output_hash": "696032b0ac3e",
+      "output": "{\n  \"total_errors\": 3,\n  \"critical_hosts\": [\"node-b\", \"node-d\"],\n  \"max_latency_ms\": 420\n}"
+    },
+    {
+      "id": "D3_ja_needle_8k",
+      "category": "json_ja",
+      "pass": true,
+      "detail": "missing needle values in '{\"port\": 29417, \"timeout_ms\": 4500, \"owner\": \"高橋健太\"}'",
+      "decode_tok_s": 87.6314,
+      "prefill_tok_s": 1651.21,
+      "predicted_n": 23,
+      "output_hash": "aa964a093e28",
+      "output": "{\"port\": 29417, \"timeout_ms\": 4500, \"owner\": \"高橋健太\"}"
+    },
+    {
+      "id": "D4_ja_constrained_summary",
+      "category": "json_ja",
+      "pass": true,
+      "detail": "ok",
+      "decode_tok_s": 46.7412,
+      "prefill_tok_s": 289.325,
+      "predicted_n": 40,
+      "output_hash": "9baa40d9032e",
+      "output": "- VRAM不足時はCPUオフロードで低速化\n- PCIe転送がボトルネックになりやすい\n- 専用アクセラレータで高速化を実現"
+    }
+  ]
+}
