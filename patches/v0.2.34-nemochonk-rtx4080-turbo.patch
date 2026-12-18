@@ -449,10 +449,54 @@ index 000000000..17c0a0ea2
 +
 +}  // namespace strata::nemochonk
 diff --git a/engine/src/nemochonk/nc_engine.cu b/engine/src/nemochonk/nc_engine.cu
-index 479db184d..eb9822264 100644
+index 479db184d..f4b16e7a2 100644
 --- a/engine/src/nemochonk/nc_engine.cu
 +++ b/engine/src/nemochonk/nc_engine.cu
-@@ -605,9 +605,9 @@ struct NcEngine::Impl {
+@@ -281,6 +281,23 @@ struct GpuCtx {
+     cudaEvent_t promo_ring_ev[PROMO_RING] = {};
+     int         promo_ring_cur = 0;
+ 
++    // Phase 4: 3-way Prefill double-buffered Async PCIe Streaming -> GPU WMMA MXFP4
++    static constexpr int PF_STREAM_BUFS       = 2;
++    static constexpr int PF_STREAM_BATCH      = 8;
++    static constexpr int PF_STREAM_MAX_GROUPS = 256;
++    uint8_t*        d_pf_stream_pool[PF_STREAM_BUFS]   = {};
++    uint8_t*        h_pf_stream_stage[PF_STREAM_BUFS]  = {};
++    GpuExpertGroup* h_pf_stream_groups[PF_STREAM_BUFS] = {};
++    GpuExpertGroup* d_pf_stream_groups[PF_STREAM_BUFS] = {};
++    int32_t*        h_pf_stream_tok[PF_STREAM_BUFS]    = {};
++    int32_t*        d_pf_stream_tok[PF_STREAM_BUFS]    = {};
++    float*          h_pf_stream_wt[PF_STREAM_BUFS]     = {};
++    float*          d_pf_stream_wt[PF_STREAM_BUFS]     = {};
++    cudaEvent_t     ev_pf_h2d_done[PF_STREAM_BUFS]     = {};
++    cudaEvent_t     ev_pf_comp_done[PF_STREAM_BUFS]    = {};
++    bool            pf_stream_used[PF_STREAM_BUFS]     = {};
++    int             pf_stream_max_toks                 = 0;
++
+     float* d_streams = nullptr;
+     __nv_bfloat16* d_emb_in = nullptr;
+     __nv_bfloat16* d_normed = nullptr;
+@@ -410,6 +427,19 @@ struct GpuCtx {
+             if (promo_ring_ev[i]) { cudaEventDestroy(promo_ring_ev[i]); promo_ring_ev[i] = nullptr; }
+             if (h_promo_ring[i])  { cudaFreeHost(h_promo_ring[i]); h_promo_ring[i] = nullptr; }
+         }
++        for (int i = 0; i < PF_STREAM_BUFS; ++i) {
++            if (ev_pf_h2d_done[i])     { cudaEventDestroy(ev_pf_h2d_done[i]); ev_pf_h2d_done[i] = nullptr; }
++            if (ev_pf_comp_done[i])    { cudaEventDestroy(ev_pf_comp_done[i]); ev_pf_comp_done[i] = nullptr; }
++            if (h_pf_stream_stage[i])  { cudaFreeHost(h_pf_stream_stage[i]); h_pf_stream_stage[i] = nullptr; }
++            if (h_pf_stream_groups[i]) { cudaFreeHost(h_pf_stream_groups[i]); h_pf_stream_groups[i] = nullptr; }
++            if (h_pf_stream_tok[i])    { cudaFreeHost(h_pf_stream_tok[i]); h_pf_stream_tok[i] = nullptr; }
++            if (h_pf_stream_wt[i])     { cudaFreeHost(h_pf_stream_wt[i]); h_pf_stream_wt[i] = nullptr; }
++            d_pf_stream_pool[i] = nullptr;
++            d_pf_stream_groups[i] = nullptr;
++            d_pf_stream_tok[i] = nullptr;
++            d_pf_stream_wt[i] = nullptr;
++            pf_stream_used[i] = false;
++        }
+         for (void* p : allocs) cudaFree(p);
+         allocs.clear();
+         elastic_exp_vmm.release();
+@@ -605,9 +635,9 @@ struct NcEngine::Impl {
          f.read(magic, 8);
          f.read(reinterpret_cast<char*>(&nl), 4);
          f.read(reinterpret_cast<char*>(&ne), 4);
@@ -465,7 +509,7 @@ index 479db184d..eb9822264 100644
          return (bool)f;
      }
  
-@@ -966,6 +966,123 @@ struct NcEngine::Impl {
+@@ -966,6 +996,123 @@ struct NcEngine::Impl {
          return true;
      }
  
@@ -589,7 +633,7 @@ index 479db184d..eb9822264 100644
      bool upload_linear(GpuCtx& g, const std::string& weight_name, int N, int K, NcLinearWeight& out, std::string& err,
                         bool track_prefill_deq = true) {
          out = NcLinearWeight{};
-@@ -979,6 +1096,26 @@ struct NcEngine::Impl {
+@@ -979,6 +1126,26 @@ struct NcEngine::Impl {
          if (!loc) { err = "missing linear weight: " + weight_name; return false; }
  
          if (loc->dtype == "BF16") {
@@ -616,7 +660,7 @@ index 479db184d..eb9822264 100644
              out.qtype = NcQuantType::BF16;
              out.is_fp8 = false;
              if (find_qscale_tensor(weight_name)) {
-@@ -1068,6 +1205,15 @@ struct NcEngine::Impl {
+@@ -1068,6 +1235,15 @@ struct NcEngine::Impl {
          g.max_linear_io    = std::max(g.max_linear_io, (size_t)(total_N + K));
  
          if (is_bf16) {
@@ -632,7 +676,7 @@ index 479db184d..eb9822264 100644
              std::vector<uint16_t> buf((size_t)total_N * (size_t)K);
              size_t row_off = 0;
              for (const auto& it : items) {
-@@ -1077,6 +1223,24 @@ struct NcEngine::Impl {
+@@ -1077,6 +1253,24 @@ struct NcEngine::Impl {
                  if (!apply_qscale_if_present(it.first, it.second, K, dst, err)) return false;
                  row_off += (size_t)it.second;
              }
@@ -657,7 +701,175 @@ index 479db184d..eb9822264 100644
              out.bf16 = g.dev_alloc<__nv_bfloat16>((size_t)total_N * (size_t)K, err);
              if (!out.bf16) return false;
              NC_CUDA_CHECK(cudaMemcpy(out.bf16, buf.data(), (size_t)total_N * (size_t)K * 2, cudaMemcpyHostToDevice));
-@@ -2765,8 +2929,9 @@ NcEngine::~NcEngine() { unload(); }
+@@ -2113,6 +2307,7 @@ struct NcEngine::Impl {
+         bool cpu_async_started = false;
+         std::vector<CpuExpertGroup> cpu_groups;
+         std::vector<int> promote_candidates;
++        std::vector<int> pf_stream_exps;
+     uint64_t pre_chunk_lru = 0;
+     };
+ 
+@@ -2184,6 +2379,7 @@ struct NcEngine::Impl {
+ 
+         plan.cpu_groups.clear();
+         plan.promote_candidates.clear();
++        plan.pf_stream_exps.clear();
+         plan.pre_chunk_lru = m.lru_clock;
+         plan.n_gpu_tasks = 0;
+         plan.n_gpu_groups = 0;
+@@ -2372,6 +2568,55 @@ struct NcEngine::Impl {
+             const size_t base_gpu_g = (cfg.expert_latent_dim > 1024) ? 4 : 8;
+             const size_t max_gpu_g  = (T >= 32 && g.sm_version >= 80 && mxfp4_tc_shape) ? 64 : base_gpu_g;
+             const size_t max_peer_g = (T >= 32 && peer.active() && peer.sm_version >= 80 && mxfp4_tc_shape) ? 64 : base_gpu_g;
++            std::vector<uint8_t> pf_stream_mask((size_t)E, 0);
++            {
++                const char* env_en = std::getenv("STRATA_PF_STREAM");
++                const bool pf_en = (!env_en || env_en[0] != '0');
++                if (pf_en && T >= 32 && g.sm_version >= 80 && mxfp4_tc_shape && !m.is_kquant &&
++                    m.host_arena != nullptr && g.d_pf_stream_pool[0] != nullptr) {
++                    int min_tok = std::max(6, T / 128);
++                    if (const char* env_mt = std::getenv("STRATA_PF_STREAM_MIN_TOK")) {
++                        int v = std::atoi(env_mt);
++                        if (v >= 1) min_tok = v;
++                    }
++                    int max_exp = (T >= 1024) ? 256 : 96;
++                    if (const char* env_me = std::getenv("STRATA_PF_STREAM_MAX_EXP")) {
++                        int v = std::atoi(env_me);
++                        if (v >= 0) max_exp = v;
++                    }
++                    int max_pct = (T >= 1024) ? 75 : 65;
++                    if (const char* env_mp = std::getenv("STRATA_PF_STREAM_MAX_PCT")) {
++                        int v = std::atoi(env_mp);
++                        if (v >= 0 && v <= 100) max_pct = v;
++                    }
++                    int total_miss_exps = 0;
++                    std::vector<std::pair<int, int>> cands;
++                    cands.reserve(256);
++                    for (int e = 0; e < E; ++e) {
++                        const int c = (int)cpu_buckets[(size_t)e].size();
++                        if (c > 0 && m.slices[(size_t)e].fmt == ExpertFmt::MXFP4) {
++                            total_miss_exps++;
++                            if (c >= min_tok) cands.push_back({c, e});
++                        }
++                    }
++                    const int cap = std::min(max_exp, (total_miss_exps * max_pct) / 100);
++                    if (cap > 0 && !cands.empty()) {
++                        if ((int)cands.size() > cap) {
++                            std::partial_sort(cands.begin(), cands.begin() + cap, cands.end(),
++                                              [](const auto& a, const auto& b) { return a.first > b.first; });
++                            cands.resize((size_t)cap);
++                        } else {
++                            std::sort(cands.begin(), cands.end(),
++                                      [](const auto& a, const auto& b) { return a.first > b.first; });
++                        }
++                        plan.pf_stream_exps.reserve(cands.size());
++                        for (const auto& kv : cands) {
++                            pf_stream_mask[(size_t)kv.second] = 1;
++                            plan.pf_stream_exps.push_back(kv.second);
++                        }
++                    }
++                }
++            }
+             int tok_off = 0, grp_cnt = 0;
+             int p_tok_off = 0, p_grp_cnt = 0;
+             for (int e = 0; e < E; ++e) {
+@@ -2418,7 +2663,7 @@ struct NcEngine::Impl {
+                     }
+                 }
+                 const auto& cb = cpu_buckets[(size_t)e];
+-                if (!cb.empty()) {
++                if (!cb.empty() && !pf_stream_mask[(size_t)e]) {
+                     for (size_t i = 0; i < cb.size(); i += 8) {
+                         int c = (int)std::min<size_t>(8, cb.size() - i);
+                         CpuExpertGroup cg;
+@@ -2616,6 +2861,86 @@ struct NcEngine::Impl {
+             }
+         }
+ 
++        // Phase 4: 3-way Prefill GPU Streaming (double-buffered copy_stream H2D -> g.stream WMMA TC, 100% overlapped with CPU!)
++        if (!plan.pf_stream_exps.empty() && g.d_pf_stream_pool[0] != nullptr) {
++            const size_t eb_tot = m.eb.total();
++            const size_t max_gpu_g = 64;
++            const int n_stream = (int)plan.pf_stream_exps.size();
++            int batch_idx = 0;
++            for (int si = 0; si < n_stream; ) {
++                const int bcnt = std::min(GpuCtx::PF_STREAM_BATCH, n_stream - si);
++                const int bi = batch_idx & 1;
++                if (g.pf_stream_used[bi]) {
++                    cudaEventSynchronize(g.ev_pf_comp_done[bi]);
++                    g.pf_stream_used[bi] = false;
++                }
++                uint8_t* h_stage = g.h_pf_stream_stage[bi];
++                uint8_t* d_pool  = g.d_pf_stream_pool[bi];
++                GpuExpertGroup* h_grps = g.h_pf_stream_groups[bi];
++                int32_t* h_toks = g.h_pf_stream_tok[bi];
++                float*   h_wts  = g.h_pf_stream_wt[bi];
++
++                int gcnt = 0;
++                int toff = 0;
++                int actual_bcnt = 0;
++                for (int k = 0; k < bcnt; ++k) {
++                    const int e = plan.pf_stream_exps[(size_t)(si + k)];
++                    const auto& cb = cpu_buckets[(size_t)e];
++                    const int needed_grps = (int)((cb.size() + max_gpu_g - 1) / max_gpu_g);
++                    if (gcnt + needed_grps > GpuCtx::PF_STREAM_MAX_GROUPS ||
++                        toff + (int)cb.size() > g.pf_stream_max_toks) {
++                        // Overflow guard (extremely rare): flush current batch first? Shouldn't happen with T<=4096.
++                        break;
++                    }
++                    std::memcpy(h_stage + (size_t)actual_bcnt * eb_tot, m.host_w1_p(e), eb_tot);
++                    const uint8_t* d_base = d_pool + (size_t)actual_bcnt * eb_tot;
++                    const uint8_t* d_w1p  = d_base;
++                    const uint8_t* d_w1s  = d_w1p + m.eb.w1_packed;
++                    const uint8_t* d_w2p  = d_w1s + m.eb.w1_scale;
++                    const uint8_t* d_w2s  = d_w2p + m.eb.w2_packed;
++                    for (size_t i = 0; i < cb.size(); i += max_gpu_g) {
++                        const int c = (int)std::min<size_t>(max_gpu_g, cb.size() - i);
++                        GpuExpertGroup grp;
++                        grp.w1_packed  = d_w1p;
++                        grp.w1_scale   = d_w1s;
++                        grp.w2_packed  = d_w2p;
++                        grp.w2_scale   = d_w2s;
++                        grp.tok_offset = toff;
++                        grp.count      = c;
++                        h_grps[gcnt++] = grp;
++                        for (int j = 0; j < c; ++j) {
++                            h_toks[toff + j] = cb[i + j].first;
++                            h_wts[toff + j]  = cb[i + j].second;
++                        }
++                        toff += c;
++                    }
++                    actual_bcnt++;
++                }
++                if (actual_bcnt > 0 && gcnt > 0) {
++                    cudaMemcpyAsync(d_pool, h_stage, (size_t)actual_bcnt * eb_tot,
++                                    cudaMemcpyHostToDevice, g.copy_stream);
++                    cudaMemcpyAsync(g.d_pf_stream_groups[bi], h_grps, (size_t)gcnt * sizeof(GpuExpertGroup),
++                                    cudaMemcpyHostToDevice, g.copy_stream);
++                    cudaMemcpyAsync(g.d_pf_stream_tok[bi], h_toks, (size_t)toff * sizeof(int32_t),
++                                    cudaMemcpyHostToDevice, g.copy_stream);
++                    cudaMemcpyAsync(g.d_pf_stream_wt[bi], h_wts, (size_t)toff * sizeof(float),
++                                    cudaMemcpyHostToDevice, g.copy_stream);
++                    cudaEventRecord(g.ev_pf_h2d_done[bi], g.copy_stream);
++
++                    cudaStreamWaitEvent(g.stream, g.ev_pf_h2d_done[bi], 0);
++                    nc_mxfp4_experts_gpu_grouped(
++                        g.d_latent_in, g.d_pf_stream_groups[bi], gcnt,
++                        g.d_pf_stream_tok[bi], g.d_pf_stream_wt[bi],
++                        g.d_moe_inter, g.d_latent_accum,
++                        L, I, cfg.clamp_scale, g.stream, true);
++                    cudaEventRecord(g.ev_pf_comp_done[bi], g.stream);
++                    g.pf_stream_used[bi] = true;
++                }
++                si += std::max(1, actual_bcnt);
++                ++batch_idx;
++            }
++        }
++
+         // PR #4: join Peer GPU output EXACTLY ONCE here after primary GPU experts launch (true 3-way GPU0 + GPU1 + CPU overlap!)
+         if (plan.n_peer_tasks > 0 && peer.active()) {
+             const int n_lat = T * L;
+@@ -2765,8 +3090,9 @@ NcEngine::~NcEngine() { unload(); }
  void NcEngine::unload() {
      if (!impl_) return;
      if (!impl_->eprof_path.empty() && cfg_.num_moe_layers > 0 && cfg_.num_experts > 0) {
@@ -669,7 +881,7 @@ index 479db184d..eb9822264 100644
          bool any_new = false;
          int moe_idx = 0;
          for (const auto& bw : impl_->blocks) {
-@@ -2781,7 +2946,15 @@ void NcEngine::unload() {
+@@ -2781,7 +3107,15 @@ void NcEngine::unload() {
              }
              moe_idx++;
          }
@@ -686,7 +898,33 @@ index 479db184d..eb9822264 100644
      }
      impl_->eprof_path.clear();
      impl_->eprof_counts.clear();
-@@ -3507,7 +3680,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3410,6 +3744,25 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+                 NC_CUDA_CHECK(cudaEventRecord(g.promo_ring_ev[ri], g.copy_stream));
+             }
+         }
++        const char* env_pfs = std::getenv("STRATA_PF_STREAM");
++        if ((!env_pfs || env_pfs[0] != '0') && g.sm_version >= 80 && impl_->max_eb_total > 0) {
++            const size_t pool_bytes = (size_t)GpuCtx::PF_STREAM_BATCH * impl_->max_eb_total;
++            const int max_toks = Tmax * std::max(1, cfg_.num_experts_per_tok);
++            g.pf_stream_max_toks = max_toks;
++            for (int bi = 0; bi < GpuCtx::PF_STREAM_BUFS; ++bi) {
++                if (!(g.d_pf_stream_pool[bi]   = g.dev_alloc<uint8_t>(pool_bytes, err))) return false;
++                if (!(g.d_pf_stream_groups[bi] = g.dev_alloc<GpuExpertGroup>(GpuCtx::PF_STREAM_MAX_GROUPS, err))) return false;
++                if (!(g.d_pf_stream_tok[bi]    = g.dev_alloc<int32_t>((size_t)max_toks, err))) return false;
++                if (!(g.d_pf_stream_wt[bi]     = g.dev_alloc<float>((size_t)max_toks, err))) return false;
++                NC_CUDA_CHECK(cudaMallocHost(&g.h_pf_stream_stage[bi],  pool_bytes));
++                NC_CUDA_CHECK(cudaMallocHost(&g.h_pf_stream_groups[bi], (size_t)GpuCtx::PF_STREAM_MAX_GROUPS * sizeof(GpuExpertGroup)));
++                NC_CUDA_CHECK(cudaMallocHost(&g.h_pf_stream_tok[bi],    (size_t)max_toks * sizeof(int32_t)));
++                NC_CUDA_CHECK(cudaMallocHost(&g.h_pf_stream_wt[bi],     (size_t)max_toks * sizeof(float)));
++                NC_CUDA_CHECK(cudaEventCreateWithFlags(&g.ev_pf_h2d_done[bi],  cudaEventDisableTiming));
++                NC_CUDA_CHECK(cudaEventCreateWithFlags(&g.ev_pf_comp_done[bi], cudaEventDisableTiming));
++                g.pf_stream_used[bi] = false;
++            }
++        }
+     }
+ 
+     int peer_slots_per_layer = 0;
+@@ -3507,7 +3860,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
      }
  
      impl_->eprof_path = Impl::resolve_eprof_path(opts);
@@ -696,7 +934,7 @@ index 479db184d..eb9822264 100644
  
      int total_vram_exp = 0;
      int total_peer_exp = 0;
-@@ -3531,7 +3705,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3531,7 +3885,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
                  gpu_moes.push_back({&impl_->blocks[(size_t)b].moe, blk_moe_idx[(size_t)b]});
              }
          }
@@ -705,7 +943,7 @@ index 479db184d..eb9822264 100644
  
          size_t reserve_b = (size_t)(opts.vram_reserve_gib * 1024.0 * 1024.0 * 1024.0);
          size_t avail_b = (free_b > reserve_b) ? (free_b - reserve_b) : 0;
-@@ -3574,7 +3748,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3574,7 +3928,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
          for (auto& pr : gpu_moes) {
              MoeLayerWeights* mp = pr.first;
              const int mi = pr.second;
