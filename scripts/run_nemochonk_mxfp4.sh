@@ -15,11 +15,13 @@ HOST="${STRATA_NEMOCHONK_HOST:-127.0.0.1}"
 PORT="${STRATA_NEMOCHONK_PORT:-18080}"
 CTX="${STRATA_NEMOCHONK_CTX:-32768}"
 MTP_DEPTH="${STRATA_NEMOCHONK_MTP_DEPTH:-2}"
-PROMOTE="${STRATA_NEMOCHONK_PROMOTE:-3}"
+PROMOTE="${STRATA_NEMOCHONK_PROMOTE:-8}"
+CHUNK="${STRATA_NEMOCHONK_CHUNK:-512}"
 ELASTIC="${STRATA_NEMOCHONK_ELASTIC:-1}"
+EXPERT_PROFILE="${STRATA_NEMOCHONK_EXPERT_PROFILE:-auto}"
 SERVED_NAME="${STRATA_NEMOCHONK_SERVED_NAME:-nemochonk-nano-95b-mxfp4}"
 
-for kv in "PORT:$PORT" "CTX:$CTX" "MTP_DEPTH:$MTP_DEPTH" "PROMOTE:$PROMOTE" "ELASTIC:$ELASTIC"; do
+for kv in "PORT:$PORT" "CTX:$CTX" "MTP_DEPTH:$MTP_DEPTH" "PROMOTE:$PROMOTE" "CHUNK:$CHUNK" "ELASTIC:$ELASTIC"; do
   k="${kv%%:*}"; v="${kv#*:}"
   if ! [[ "$v" =~ ^[0-9]+$ ]]; then
     echo "ERROR: STRATA_NEMOCHONK_${k} must be a non-negative integer (got: ${v})" >&2
@@ -56,6 +58,8 @@ ARGS=(
   --ctx "$CTX"
   --elastic "$ELASTIC"
   --promote "$PROMOTE"
+  --chunk "$CHUNK"
+  --expert-profile "$EXPERT_PROFILE"
   --mtp 1
   --mtp-depth "$MTP_DEPTH"
   --port "$PORT"
@@ -69,5 +73,5 @@ else
   echo "[StrataTurbo] WARNING: mmproj not found at ${MMPROJ}; starting without vision encoder." >&2
 fi
 
-echo "[StrataTurbo] Starting ${EXE} (${SERVED_NAME}, ctx=${CTX}, mtp_depth=${MTP_DEPTH}, elastic=${ELASTIC}, promote=${PROMOTE}) on ${HOST}:${PORT}"
+echo "[StrataTurbo] Starting ${EXE} (${SERVED_NAME}, ctx=${CTX}, chunk=${CHUNK}, mtp_depth=${MTP_DEPTH}, elastic=${ELASTIC}, promote=${PROMOTE}, eprof=${EXPERT_PROFILE}) on ${HOST}:${PORT}"
 exec "$EXE" "${ARGS[@]}"

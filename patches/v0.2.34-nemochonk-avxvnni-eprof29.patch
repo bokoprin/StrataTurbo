@@ -1,0 +1,524 @@
+diff --git a/engine/src/nemochonk/CMakeLists.txt b/engine/src/nemochonk/CMakeLists.txt
+index 3f4579544..c049b58f9 100644
+--- a/engine/src/nemochonk/CMakeLists.txt
++++ b/engine/src/nemochonk/CMakeLists.txt
+@@ -84,6 +84,7 @@ if(_nc_is_x86)
+   # Isolate AVX2+FMA+F16C strictly to runtime-dispatched x86 TUs (never compile baseline TUs or sk_codecs.cpp unconditionally with AVX2)
+   list(APPEND _nc_core_srcs
+     nc_cpu_mxfp4_avx2.cpp
++    nc_cpu_mxfp4_avxvnni.cpp
+     nc_sk_dispatch.cpp
+     ${_engine_root}/src/quant/sk_codecs_base.cpp
+     ${_engine_root}/src/quant/x86/sk_codecs_avx2.cpp
+@@ -109,12 +110,14 @@ target_link_libraries(nemochonk_core PUBLIC
+ 
+ # Per-TU SIMD flags: baseline ISA on nc_cpu_mxfp4.cpp, nc_sk_dispatch.cpp, sk_codecs_base.cpp; AVX2+FMA+F16C isolated in AVX2 TUs only
+ if(_nc_is_x86)
+-  target_compile_definitions(nemochonk_core PRIVATE NC_HAVE_AVX2_TU=1 STRATA_SK_X86_TIERS=1)
++  target_compile_definitions(nemochonk_core PRIVATE NC_HAVE_AVX2_TU=1 NC_HAVE_AVXVNNI_TU=1 STRATA_SK_X86_TIERS=1)
+   if(MSVC)
+     set_source_files_properties(nc_cpu_mxfp4_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
++    set_source_files_properties(nc_cpu_mxfp4_avxvnni.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+     set_source_files_properties(${_engine_root}/src/quant/x86/sk_codecs_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+   else()
+     set_source_files_properties(nc_cpu_mxfp4_avx2.cpp PROPERTIES COMPILE_OPTIONS "-O3;-mavx2;-mfma;-mf16c")
++    set_source_files_properties(nc_cpu_mxfp4_avxvnni.cpp PROPERTIES COMPILE_OPTIONS "-O3;-mavx2;-mfma;-mf16c;-mavxvnni")
+     set_source_files_properties(${_engine_root}/src/quant/sk_codecs_base.cpp PROPERTIES
+                                 COMPILE_OPTIONS "-O3;-ffp-contract=off;-mno-avx;-mno-avx2;-mno-fma;-mno-f16c")
+     set_source_files_properties(${_engine_root}/src/quant/x86/sk_codecs_avx2.cpp PROPERTIES
+diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.cpp b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
+index 7e55950b1..cb14e7a18 100644
+--- a/engine/src/nemochonk/nc_cpu_mxfp4.cpp
++++ b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
+@@ -4,7 +4,11 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
++#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
++#include <cpuid.h>
++#endif
+ 
+ #if defined(__linux__)
+ #include <sched.h>
+@@ -62,7 +66,37 @@ bool nc_cpu_has_avx2() noexcept {
+ #endif
+ }
+ 
++
++bool nc_cpu_has_avx_vnni() noexcept {
++#if defined(NC_HAVE_AVXVNNI_TU)
++    if (const char* env = std::getenv("STRATA_CPU_MXFP4_VNNI")) {
++        if (env[0] == '0') return false;
++    }
++    if (!nc_cpu_has_avx2()) return false;
++#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
++    int regs[4] = {0, 0, 0, 0};
++    __cpuidex(regs, 7, 1);
++    return (regs[0] & (1 << 4)) != 0;
++#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
++    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
++    if (__get_cpuid_count(7, 1, &eax, &ebx, &ecx, &edx)) {
++        return (eax & (1u << 4)) != 0;
++    }
++    return false;
++#else
++    return false;
++#endif
++#else
++    return false;
++#endif
++}
++
+ const char* active_mxfp4_cpu_isa() noexcept {
++    if (nc_cpu_has_avx_vnni()) {
++        const char* env = std::getenv("STRATA_CPU_MXFP4_VNNI");
++        if (env && (env[0] == '1' || env[0] == 'a')) return "avx-vnni-all";
++        return "avx2-fma+vnni-pp";
++    }
+     if (nc_cpu_has_avx2()) return "avx2-fma";
+ #if defined(__aarch64__) || defined(_M_ARM64)
+     return "neon";
+@@ -883,6 +917,11 @@ int nc_auto_cpu_threads() {
+ 
+ CpuMxfp4Pool::CpuMxfp4Pool(int num_threads) {
+     use_avx2_ = nc_cpu_has_avx2();
++    use_vnni_ = nc_cpu_has_avx_vnni();
++    vnni_prefill_only_ = true;
++    if (const char* env = std::getenv("STRATA_CPU_MXFP4_VNNI")) {
++        if (env[0] == '1' || env[0] == 'a') vnni_prefill_only_ = false;
++    }
+     if (num_threads <= 0) {
+         num_threads_ = nc_auto_cpu_threads();
+     } else {
+@@ -1063,6 +1102,48 @@ void CpuMxfp4Pool::run_single_range(int tid) {
+             const int ioff = grp_inter_off_[g_i];
+ 
+             if (grp.fmt == ExpertFmt::MXFP4) {
++#if defined(NC_HAVE_AVXVNNI_TU)
++                if (active_vnni_) {
++                    const size_t kq_per_H = static_cast<size_t>(H >> 5);
++                    if (cnt == 1) {
++                        const NcCpuActQ8_1* act = kq_x_q8_.data() + static_cast<size_t>(grp.token_idx[0]) * kq_per_H;
++                        float* dst = inter_buf_.data() + static_cast<size_t>(ioff) * I;
++                        int r = r0;
++                        for (; r + 3 < r1; r += 4) {
++                            float o4[4];
++                            nc_mxfp4_gemv_4rows_vnni_impl(
++                                grp.w1_packed + static_cast<size_t>(r) * w1_pstride, w1_pstride,
++                                grp.w1_scale  + static_cast<size_t>(r) * w1_sstride, w1_sstride,
++                                act, H, o4);
++                            dst[r + 0] = clamped_relu2_scalar(o4[0], cur_clamp_);
++                            dst[r + 1] = clamped_relu2_scalar(o4[1], cur_clamp_);
++                            dst[r + 2] = clamped_relu2_scalar(o4[2], cur_clamp_);
++                            dst[r + 3] = clamped_relu2_scalar(o4[3], cur_clamp_);
++                        }
++                        for (; r < r1; ++r) {
++                            dst[r] = clamped_relu2_scalar(
++                                nc_mxfp4_dot_q8_vnni_impl(grp.w1_packed + static_cast<size_t>(r) * w1_pstride,
++                                                          grp.w1_scale  + static_cast<size_t>(r) * w1_sstride, act, H),
++                                cur_clamp_);
++                        }
++                    } else {
++                        const NcCpuActQ8_1* act_ptrs[8];
++                        for (int m = 0; m < cnt; ++m) {
++                            act_ptrs[m] = kq_x_q8_.data() + static_cast<size_t>(grp.token_idx[m]) * kq_per_H;
++                        }
++                        float om[8];
++                        for (int r = r0; r < r1; ++r) {
++                            nc_mxfp4_row_multi_tok_vnni_impl(
++                                grp.w1_packed + static_cast<size_t>(r) * w1_pstride,
++                                grp.w1_scale  + static_cast<size_t>(r) * w1_sstride,
++                                act_ptrs, cnt, H, om);
++                            for (int m = 0; m < cnt; ++m) {
++                                inter_buf_[static_cast<size_t>(ioff + m) * I + r] = clamped_relu2_scalar(om[m], cur_clamp_);
++                            }
++                        }
++                    }
++                } else
++#endif
+                 if (cnt == 1) {
+                     const float* x = cur_latent_all_ + static_cast<size_t>(grp.token_idx[0]) * H;
+                     float* dst = inter_buf_.data() + static_cast<size_t>(ioff) * I;
+@@ -1179,6 +1260,48 @@ void CpuMxfp4Pool::run_single_range(int tid) {
+             const int ioff = grp_inter_off_[g_i];
+ 
+             if (grp.fmt == ExpertFmt::MXFP4) {
++#if defined(NC_HAVE_AVXVNNI_TU)
++                if (active_vnni_) {
++                    const size_t kq_per_I = static_cast<size_t>(I >> 5);
++                    if (cnt == 1) {
++                        const NcCpuActQ8_1* act = kq_inter_q8_.data() + static_cast<size_t>(ioff) * kq_per_I;
++                        float* dst = my_out + static_cast<size_t>(grp.token_idx[0]) * H;
++                        const float wt = grp.weight[0];
++                        int r = r0;
++                        for (; r + 3 < r1; r += 4) {
++                            float o4[4];
++                            nc_mxfp4_gemv_4rows_vnni_impl(
++                                grp.w2_packed + static_cast<size_t>(r) * w2_pstride, w2_pstride,
++                                grp.w2_scale  + static_cast<size_t>(r) * w2_sstride, w2_sstride,
++                                act, I, o4);
++                            dst[r + 0] += o4[0] * wt;
++                            dst[r + 1] += o4[1] * wt;
++                            dst[r + 2] += o4[2] * wt;
++                            dst[r + 3] += o4[3] * wt;
++                        }
++                        for (; r < r1; ++r) {
++                            dst[r] += nc_mxfp4_dot_q8_vnni_impl(
++                                grp.w2_packed + static_cast<size_t>(r) * w2_pstride,
++                                grp.w2_scale  + static_cast<size_t>(r) * w2_sstride, act, I) * wt;
++                        }
++                    } else {
++                        const NcCpuActQ8_1* act_ptrs[8];
++                        for (int m = 0; m < cnt; ++m) {
++                            act_ptrs[m] = kq_inter_q8_.data() + static_cast<size_t>(ioff + m) * kq_per_I;
++                        }
++                        float om[8];
++                        for (int r = r0; r < r1; ++r) {
++                            nc_mxfp4_row_multi_tok_vnni_impl(
++                                grp.w2_packed + static_cast<size_t>(r) * w2_pstride,
++                                grp.w2_scale  + static_cast<size_t>(r) * w2_sstride,
++                                act_ptrs, cnt, I, om);
++                            for (int m = 0; m < cnt; ++m) {
++                                my_out[static_cast<size_t>(grp.token_idx[m]) * H + r] += om[m] * grp.weight[m];
++                            }
++                        }
++                    }
++                } else
++#endif
+                 if (cnt == 1) {
+                     const float* x = inter_buf_.data() + static_cast<size_t>(ioff) * I;
+                     float* dst = my_out + static_cast<size_t>(grp.token_idx[0]) * H;
+@@ -1287,12 +1410,16 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+     int total_toks = 0;
+     has_sk_groups_ = false;
+     has_kq_groups_ = false;
++    has_mxfp4_groups_ = false;
+     for (int g = 0; g < n_groups; ++g) {
+         grp_inter_off_[static_cast<size_t>(g)] = total_toks;
+         total_toks += groups[g].count;
+         if (groups[g].fmt == ExpertFmt::KQUANT) has_kq_groups_ = true;
+-        else if (groups[g].fmt != ExpertFmt::MXFP4) has_sk_groups_ = true;
++        else if (groups[g].fmt == ExpertFmt::MXFP4) has_mxfp4_groups_ = true;
++        else has_sk_groups_ = true;
+     }
++    active_vnni_ = use_vnni_ && (!vnni_prefill_only_ || n_tokens >= 16);
++    const bool need_q8 = has_kq_groups_ || (active_vnni_ && has_mxfp4_groups_);
+     cur_total_group_toks_ = total_toks;
+ 
+     if (has_sk_groups_) {
+@@ -1304,7 +1431,7 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+             strata::quant::sk::quantize_q8_1_g64(rot.data(), sk_x_q8_.data() + static_cast<size_t>(t) * q8_per_H, static_cast<size_t>(latent_dim));
+         }
+     }
+-    if (has_kq_groups_) {
++    if (need_q8) {
+         const size_t kq_per_H = static_cast<size_t>(latent_dim >> 5);
+         kq_x_q8_.resize(static_cast<size_t>(n_tokens) * kq_per_H);
+         for (int t = 0; t < n_tokens; ++t) {
+@@ -1339,7 +1466,7 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+     };
+ 
+     run_phase(0);
+-    if (has_kq_groups_) {
++    if (need_q8) {
+         if (total_toks >= 4 && num_threads_ > 1) {
+             run_phase(2);
+         } else {
+diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.hpp b/engine/src/nemochonk/nc_cpu_mxfp4.hpp
+index fdf9b804c..90fffd8c6 100644
+--- a/engine/src/nemochonk/nc_cpu_mxfp4.hpp
++++ b/engine/src/nemochonk/nc_cpu_mxfp4.hpp
+@@ -56,6 +56,7 @@ struct CpuExpertTask {
+ // Active CPU ISA name ("avx2-fma", "neon", or "scalar")
+ const char* active_mxfp4_cpu_isa() noexcept;
+ bool nc_cpu_has_avx2() noexcept;
++bool nc_cpu_has_avx_vnni() noexcept;
+ 
+ // Logical CPUs this process may run on: its affinity mask on Linux (a container cpuset, taskset, numactl),
+ // std::thread::hardware_concurrency() elsewhere. Always >= 1.
+@@ -103,6 +104,9 @@ private:
+ 
+     int num_threads_ = 1;
+     bool use_avx2_ = false;
++    bool use_vnni_ = false;
++    bool vnni_prefill_only_ = true;
++    bool active_vnni_ = false;
+     std::vector<std::thread> workers_;
+     std::atomic<bool> stop_{false};
+     std::atomic<uint64_t> epoch_{0};
+@@ -123,6 +127,7 @@ private:
+     // Pre-transformed activation caches
+     bool has_sk_groups_ = false;
+     bool has_kq_groups_ = false;
++    bool has_mxfp4_groups_ = false;
+     int  cur_total_group_toks_ = 0;
+     std::vector<strata::quant::sk::BlockQ8_1_G64> sk_x_q8_;
+     std::vector<NcCpuActQ8_1> kq_x_q8_;
+@@ -177,4 +182,15 @@ void nc_q8_0_row_multi_tok_avx2_impl(const uint8_t* row, const NcCpuActQ8_1* con
+                                      int cnt, int K, float* out_m) noexcept;
+ #endif
+ 
++
++#if defined(NC_HAVE_AVXVNNI_TU)
++float nc_mxfp4_dot_q8_vnni_impl(const uint8_t* packed_row, const uint8_t* scale_row,
++                                const NcCpuActQ8_1* act, int K) noexcept;
++void nc_mxfp4_gemv_4rows_vnni_impl(const uint8_t* packed_base, size_t packed_stride,
++                                   const uint8_t* scale_base,  size_t scale_stride,
++                                   const NcCpuActQ8_1* act, int K, float out4[4]) noexcept;
++void nc_mxfp4_row_multi_tok_vnni_impl(const uint8_t* packed_row, const uint8_t* scale_row,
++                                      const NcCpuActQ8_1* const* act_ptrs, int cnt, int K, float* out_m) noexcept;
++#endif
++
+ }  // namespace strata::nemochonk
+diff --git a/engine/src/nemochonk/nc_cpu_mxfp4_avxvnni.cpp b/engine/src/nemochonk/nc_cpu_mxfp4_avxvnni.cpp
+new file mode 100644
+index 000000000..17c0a0ea2
+--- /dev/null
++++ b/engine/src/nemochonk/nc_cpu_mxfp4_avxvnni.cpp
+@@ -0,0 +1,170 @@
++// engine/src/nemochonk/nc_cpu_mxfp4_avxvnni.cpp - Runtime-dispatched AVX-VNNI INT8 MXFP4 CPU expert kernels.
++// Compiled strictly with -mavx2 -mfma -mf16c -mavxvnni (isolated TU; baseline TUs stay portable).
++//
++// Mathematical basis:
++//   OCP MXFP4 E2M1 values {0, 0.5, 1, 1.5, 2, 3, 4, 6} * 2 = exact integers {0, 1, 2, 3, 4, 6, 8, 12}.
++//   With Q8_1 activations clamped to [-127, +127]:
++//     w_abs = abs(w_2x) in [0, 12] (uint8)
++//     a_sgn = sign(a_q8, w_2x) in [-127, +127] (int8, exact since -128 never occurs)
++//     dot   = vpdpbusd(0, w_abs, a_sgn) -> exact 32-way integer dot product in 1 instruction!
++//     sum(w * x) ~= 0.5 * e8m0(scale) * act.d * hsum(dot)
++
++#include "nc_cpu_mxfp4.hpp"
++
++#include <cstdint>
++#include <cstring>
++
++#if defined(__AVX2__) && defined(__AVXVNNI__)
++#include <immintrin.h>
++#endif
++
++namespace strata::nemochonk {
++
++#if defined(__AVX2__) && defined(__AVXVNNI__)
++
++static inline float e8m0_to_f32_vnni(uint8_t e) noexcept {
++    if (e == 0) return 0.0f;
++    uint32_t bits = static_cast<uint32_t>(e) << 23;
++    float v;
++    std::memcpy(&v, &bits, sizeof(float));
++    return v;
++}
++
++static inline float hsum256_ps_vnni(__m256 v) noexcept {
++    __m128 lo = _mm256_castps256_ps128(v);
++    __m128 hi = _mm256_extractf128_ps(v, 1);
++    __m128 s  = _mm_add_ps(lo, hi);
++    s = _mm_add_ps(s, _mm_movehl_ps(s, s));
++    s = _mm_add_ss(s, _mm_shuffle_ps(s, s, 1));
++    return _mm_cvtss_f32(s);
++}
++
++static inline __m256i unpack_mxfp4_32_i8(const uint8_t* packed16, __m128i lut_2x, __m128i mask_lo) noexcept {
++    const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed16));
++    const __m128i lo  = _mm_shuffle_epi8(lut_2x, _mm_and_si128(raw, mask_lo));
++    const __m128i hi  = _mm_shuffle_epi8(lut_2x, _mm_and_si128(_mm_srli_epi16(raw, 4), mask_lo));
++    const __m128i q0  = _mm_unpacklo_epi8(lo, hi);
++    const __m128i q1  = _mm_unpackhi_epi8(lo, hi);
++    return _mm256_set_m128i(q1, q0);
++}
++
++float nc_mxfp4_dot_q8_vnni_impl(const uint8_t* packed_row, const uint8_t* scale_row,
++                                const NcCpuActQ8_1* act, int K) noexcept {
++    const int n_blocks = K >> 5;
++    const __m128i lut_2x = _mm_setr_epi8(
++        0, 1, 2, 3, 4, 6, 8, 12,
++        0, -1, -2, -3, -4, -6, -8, -12);
++    const __m128i mask_lo = _mm_set1_epi8(0x0F);
++    const __m256i zero = _mm256_setzero_si256();
++    __m256 acc = _mm256_setzero_ps();
++
++    for (int b = 0; b < n_blocks; ++b) {
++        const float ad = act[b].d;
++        const uint8_t e = scale_row[b];
++        if (ad == 0.0f || e == 0) continue;
++        const __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(act[b].qs));
++        const __m256i w = unpack_mxfp4_32_i8(packed_row + (b << 4), lut_2x, mask_lo);
++        const __m256i wa = _mm256_abs_epi8(w);
++        const __m256i as = _mm256_sign_epi8(a, w);
++        const __m256i dot = _mm256_dpbusd_epi32(zero, wa, as);
++        const __m256 vs = _mm256_set1_ps(0.5f * ad * e8m0_to_f32_vnni(e));
++        acc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot), vs, acc);
++    }
++    return hsum256_ps_vnni(acc);
++}
++
++void nc_mxfp4_gemv_4rows_vnni_impl(const uint8_t* packed_base, size_t packed_stride,
++                                   const uint8_t* scale_base,  size_t scale_stride,
++                                   const NcCpuActQ8_1* act, int K, float out4[4]) noexcept {
++    const int n_blocks = K >> 5;
++    const __m128i lut_2x = _mm_setr_epi8(
++        0, 1, 2, 3, 4, 6, 8, 12,
++        0, -1, -2, -3, -4, -6, -8, -12);
++    const __m128i mask_lo = _mm_set1_epi8(0x0F);
++    const __m256i zero = _mm256_setzero_si256();
++
++    __m256 acc0 = _mm256_setzero_ps(), acc1 = _mm256_setzero_ps();
++    __m256 acc2 = _mm256_setzero_ps(), acc3 = _mm256_setzero_ps();
++    const uint8_t* p0 = packed_base;
++    const uint8_t* p1 = p0 + packed_stride;
++    const uint8_t* p2 = p1 + packed_stride;
++    const uint8_t* p3 = p2 + packed_stride;
++    const uint8_t* s0 = scale_base;
++    const uint8_t* s1 = s0 + scale_stride;
++    const uint8_t* s2 = s1 + scale_stride;
++    const uint8_t* s3 = s2 + scale_stride;
++
++    for (int b = 0; b < n_blocks; ++b) {
++        const float ad = act[b].d;
++        if (ad == 0.0f) continue;
++        const float ad_half = 0.5f * ad;
++        const __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(act[b].qs));
++        const size_t boff = static_cast<size_t>(b) << 4;
++
++        auto do_row = [&](const uint8_t* pr, uint8_t e, __m256& acc) {
++            if (e == 0) return;
++            const __m256i w   = unpack_mxfp4_32_i8(pr + boff, lut_2x, mask_lo);
++            const __m256i wa  = _mm256_abs_epi8(w);
++            const __m256i as  = _mm256_sign_epi8(a, w);
++            const __m256i dot = _mm256_dpbusd_epi32(zero, wa, as);
++            const __m256  vs  = _mm256_set1_ps(ad_half * e8m0_to_f32_vnni(e));
++            acc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot), vs, acc);
++        };
++        do_row(p0, s0[b], acc0);
++        do_row(p1, s1[b], acc1);
++        do_row(p2, s2[b], acc2);
++        do_row(p3, s3[b], acc3);
++    }
++    out4[0] = hsum256_ps_vnni(acc0);
++    out4[1] = hsum256_ps_vnni(acc1);
++    out4[2] = hsum256_ps_vnni(acc2);
++    out4[3] = hsum256_ps_vnni(acc3);
++}
++
++void nc_mxfp4_row_multi_tok_vnni_impl(const uint8_t* packed_row, const uint8_t* scale_row,
++                                      const NcCpuActQ8_1* const* act_ptrs, int cnt, int K, float* out_m) noexcept {
++    const int n_blocks = K >> 5;
++    const __m128i lut_2x = _mm_setr_epi8(
++        0, 1, 2, 3, 4, 6, 8, 12,
++        0, -1, -2, -3, -4, -6, -8, -12);
++    const __m128i mask_lo = _mm_set1_epi8(0x0F);
++    const __m256i zero = _mm256_setzero_si256();
++
++    __m256 acc[8];
++    for (int m = 0; m < cnt; ++m) acc[m] = _mm256_setzero_ps();
++
++    for (int b = 0; b < n_blocks; ++b) {
++        const uint8_t e = scale_row[b];
++        if (e == 0) continue;
++        const float ew_half = 0.5f * e8m0_to_f32_vnni(e);
++        const __m256i w  = unpack_mxfp4_32_i8(packed_row + (b << 4), lut_2x, mask_lo);
++        const __m256i wa = _mm256_abs_epi8(w);
++
++        for (int m = 0; m < cnt; ++m) {
++            const float ad = act_ptrs[m][b].d;
++            if (ad == 0.0f) continue;
++            const __m256i a   = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(act_ptrs[m][b].qs));
++            const __m256i as  = _mm256_sign_epi8(a, w);
++            const __m256i dot = _mm256_dpbusd_epi32(zero, wa, as);
++            const __m256  vs  = _mm256_set1_ps(ew_half * ad);
++            acc[m] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot), vs, acc[m]);
++        }
++    }
++    for (int m = 0; m < cnt; ++m) out_m[m] = hsum256_ps_vnni(acc[m]);
++}
++
++#else
++
++float nc_mxfp4_dot_q8_vnni_impl(const uint8_t*, const uint8_t*, const NcCpuActQ8_1*, int) noexcept { return 0.0f; }
++void nc_mxfp4_gemv_4rows_vnni_impl(const uint8_t*, size_t, const uint8_t*, size_t,
++                                   const NcCpuActQ8_1*, int, float out4[4]) noexcept {
++    out4[0] = out4[1] = out4[2] = out4[3] = 0.0f;
++}
++void nc_mxfp4_row_multi_tok_vnni_impl(const uint8_t*, const uint8_t*,
++                                      const NcCpuActQ8_1* const*, int cnt, int, float* out_m) noexcept {
++    for (int m = 0; m < cnt; ++m) out_m[m] = 0.0f;
++}
++
++#endif
++
++}  // namespace strata::nemochonk
+diff --git a/engine/src/nemochonk/nc_engine.cu b/engine/src/nemochonk/nc_engine.cu
+index 479db184d..21262bf74 100644
+--- a/engine/src/nemochonk/nc_engine.cu
++++ b/engine/src/nemochonk/nc_engine.cu
+@@ -605,9 +605,9 @@ struct NcEngine::Impl {
+         f.read(magic, 8);
+         f.read(reinterpret_cast<char*>(&nl), 4);
+         f.read(reinterpret_cast<char*>(&ne), 4);
+-        if (!f || std::memcmp(magic, "NCEPROF1", 8) != 0 || (int)nl != n_layers || (int)ne != n_exp) return false;
+-        out.resize((size_t)n_layers * n_exp);
+-        f.read(reinterpret_cast<char*>(out.data()), (std::streamsize)(out.size() * sizeof(uint64_t)));
++        if (!f || std::memcmp(magic, "NCEPROF1", 8) != 0 || nl == 0 || (int)nl > n_layers || (int)ne != n_exp) return false;
++        out.assign((size_t)n_layers * n_exp, 0);
++        f.read(reinterpret_cast<char*>(out.data()), (std::streamsize)((size_t)nl * n_exp * sizeof(uint64_t)));
+         return (bool)f;
+     }
+ 
+@@ -2765,8 +2765,9 @@ NcEngine::~NcEngine() { unload(); }
+ void NcEngine::unload() {
+     if (!impl_) return;
+     if (!impl_->eprof_path.empty() && cfg_.num_moe_layers > 0 && cfg_.num_experts > 0) {
+-        std::vector<uint64_t> merged((size_t)cfg_.num_moe_layers * cfg_.num_experts, 0);
+-        Impl::read_eprof_file(impl_->eprof_path, cfg_.num_moe_layers, cfg_.num_experts, merged);
++        const int eprof_layers = cfg_.num_moe_layers + (impl_->mtp.loaded ? 1 : 0);
++        std::vector<uint64_t> merged((size_t)eprof_layers * cfg_.num_experts, 0);
++        Impl::read_eprof_file(impl_->eprof_path, eprof_layers, cfg_.num_experts, merged);
+         bool any_new = false;
+         int moe_idx = 0;
+         for (const auto& bw : impl_->blocks) {
+@@ -2781,7 +2782,15 @@ void NcEngine::unload() {
+             }
+             moe_idx++;
+         }
+-        if (any_new) Impl::write_eprof_file(impl_->eprof_path, cfg_.num_moe_layers, cfg_.num_experts, merged);
++        if (impl_->mtp.loaded && impl_->mtp.moe.profile_hits.size() == (size_t)cfg_.num_experts) {
++            for (int e = 0; e < cfg_.num_experts; ++e) {
++                const uint64_t h = impl_->mtp.moe.profile_hits[(size_t)e];
++                if (h > 0) any_new = true;
++                uint64_t& dst = merged[(size_t)cfg_.num_moe_layers * cfg_.num_experts + e];
++                dst = (dst * 7u) / 8u + h;
++            }
++        }
++        if (any_new) Impl::write_eprof_file(impl_->eprof_path, eprof_layers, cfg_.num_experts, merged);
+     }
+     impl_->eprof_path.clear();
+     impl_->eprof_counts.clear();
+@@ -3507,7 +3516,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+     }
+ 
+     impl_->eprof_path = Impl::resolve_eprof_path(opts);
+-    placement_.eprof_loaded = Impl::read_eprof_file(impl_->eprof_path, cfg_.num_moe_layers, cfg_.num_experts, impl_->eprof_counts);
++    const int eprof_layers = cfg_.num_moe_layers + (impl_->mtp.loaded ? 1 : 0);
++    placement_.eprof_loaded = Impl::read_eprof_file(impl_->eprof_path, eprof_layers, cfg_.num_experts, impl_->eprof_counts);
+ 
+     int total_vram_exp = 0;
+     int total_peer_exp = 0;
+@@ -3531,7 +3541,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+                 gpu_moes.push_back({&impl_->blocks[(size_t)b].moe, blk_moe_idx[(size_t)b]});
+             }
+         }
+-        if (impl_->mtp.loaded && impl_->mtp.gpu_slot == gi) gpu_moes.push_back({&impl_->mtp.moe, -1});
++        if (impl_->mtp.loaded && impl_->mtp.gpu_slot == gi) gpu_moes.push_back({&impl_->mtp.moe, cfg_.num_moe_layers});
+ 
+         size_t reserve_b = (size_t)(opts.vram_reserve_gib * 1024.0 * 1024.0 * 1024.0);
+         size_t avail_b = (free_b > reserve_b) ? (free_b - reserve_b) : 0;
+@@ -3574,7 +3584,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+         for (auto& pr : gpu_moes) {
+             MoeLayerWeights* mp = pr.first;
+             const int mi = pr.second;
+-            const uint64_t* hot_ptr = (placement_.eprof_loaded && mi >= 0 && mi < cfg_.num_moe_layers)
++            const uint64_t* hot_ptr = (placement_.eprof_loaded && mi >= 0 && mi < eprof_layers)
+                 ? (impl_->eprof_counts.data() + (size_t)mi * cfg_.num_experts) : nullptr;
+             const bool use_gguf_exp = (mp->gguf_src != nullptr);
+             PeerCtx* peer_arg = (gi == 0 && impl_->peer.active()) ? &impl_->peer : nullptr;
