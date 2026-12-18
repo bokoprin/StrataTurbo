@@ -153,3 +153,19 @@ C++ コンパイル＆実行テスト（4問）、Python 単体テスト（4問�
 - **17.6K 長文ストレステスト**: `STRESS_OK` (`prompt_n=16731`, `predicted_n=128`, `elapsed=5.97s`, `prefill=3536.10 tok/s`, `decode=106.60 tok/s`, VRAM 残り `89 MiB` / OOM なし)
 - **16問厳密品質評価 (`v0221_opt_qual`)**: **16/16 PASS (100.0%)**, `median_dec=151.15 tok/s`
 - **温度（`no_turbo=1` 維持）**: CPU `x86_pkg_temp=46.0°C`, GPU `51°C`
+
+---
+
+## 8. Strata `v0.2.34` (`engine 0.1.84` / Control `0.1.84`) 追従結果
+
+- **実施日**: 2026-12-18
+- **Control 更新**: `strata update --feed .../v0.2.34/strata-feed.json --no-engine --yes` により `Control 0.1.67 -> 0.1.84` へ更新（`/home/shinsuke/.local/share/strata/terminal/current` シンボリックリンクおよび `50-qwen4-q6kxl-turbo.conf` の Python パスを `terminal/current` へ統一）。
+- **ソース・パッチ適用**: `src/Strata` の `rtx4080-turbo` ブランチを `v0.2.34` (`eb6613fa6`) へ更新し、[patches/v0.2.21-pe-guided-pool.patch](../patches/v0.2.21-pe-guided-pool.patch) が `pool.cpp` へコンフリクトなしでクリーン適用できることを確認。`scripts/build_rtx4080.sh` も既定パッチ統一・ジオメトリ別ビルド出力分離・Git タグ確認・Rust リンク明示制御（既定 OFF）・PGO `.gcda` 検証へ整理済み。
+- **ビルド（既存 systemd 参照先を維持するため `STRATA_BUILD_DIR` を明示指定して検証；新スクリプト既定は `build/rtx4080-v0234-<geometry>`）**:
+  - `q4_lite` ジオメトリ: `build/rtx4080-v0229/strata` (`strata 0.1.84`, 66M, CMake 未使用変数警告ゼロ)
+  - `flash_next` ジオメトリ: `build/rtx4080/strata` (`strata 0.1.84`, 61M, CMake 未使用変数警告ゼロ / ※サービス切替による実推論回帰は未実施、バイナリ生成・`--version` 確認済み)
+- **回帰テスト (`q4_lite` / `qwen4-35b-a3b-ud-q6_k_xl`)**:
+  - **17.6K 長文ストレス**: `STRESS_OK` (`prompt_n=16745`, `predicted_n=128`, `elapsed=3.23s`, `prefill=6,830.80 tok/s`, `decode=170.70 tok/s`, OOM なし)
+  - **16問厳密品質評価 (`v0234_qwen4_qual`)**: **15/16 PASS (93.8%)**, `median_dec=300.7 tok/s`（最大 `379.2 tok/s`；不合格 1 件は `B4_py_expr` の演算子優先順位アサーション `eval_expr("3 + 2 * 2") == 7`）
+  - **VRAM & 温度**: `nvidia-smi` 実測 `used=15,723 MiB / free=221 MiB / total=16,376 MiB`（差分約 `432 MiB` はドライバ/GPU予約領域）、CPU `38.0℃` / GPU `48℃`（`no_turbo=1` 維持）
+  - *(注: `v0.2.21` の `Qwen3.8-Flash` 実測値とはモデル・量子化が異なるため直接比較しない)*

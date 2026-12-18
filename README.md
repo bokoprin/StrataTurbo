@@ -1,6 +1,6 @@
 # StrataTurbo
 
-NVIDIA GeForce **RTX 4080 16GB (`sm_89`)** + **Intel Raptor Lake** 環境向けに、[Niko1221/Strata](https://github.com/Niko1221/Strata) を限界まで高速化するための専用パッチ・Rust AVX-VNNI カーネル・PTX 最適化・ビルド＆ベンチマークキットです。
+NVIDIA GeForce **RTX 4080 16GB (`sm_89`)** + **Intel Core i9-14900KF (Raptor Lake)** 環境向けに、[Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.34` / engine `0.1.84`) 上で **Qwen4-35B-A3B / Qwen3.8-Flash-Next** を限界まで高速化するための専用パッチ・Rust AVX-VNNI カーネル・PTX 最適化・ビルド＆ベンチマークキットです。
 
 ---
 
@@ -125,3 +125,21 @@ bash scripts/rollback_baseline.sh
 
 - 本リポジトリは [Niko1221/Strata](https://github.com/Niko1221/Strata) (MIT License) を利用した最適化構成・検証スクリプト集です。
 - 本リポジトリのスクリプト・ドキュメントは MIT License の下で公開します。
+
+---
+
+## `v0.2.34` ビルド手順 & パッチ運用メモ
+
+- **標準ビルド（`q4_lite` / `flash_next` で出力ディレクトリを自動分離）**:
+  ```bash
+  # Qwen4 (q4_lite) -> build/rtx4080-v0234-q4_lite/strata
+  bash scripts/build_rtx4080.sh --apply-patch
+
+  # Qwen3.8-Flash (flash_next) -> build/rtx4080-v0234-flash_next/strata
+  STRATA_GEOMETRY=flash_next bash scripts/build_rtx4080.sh --apply-patch
+  ```
+- **Guided タスク分割パッチ (`patches/v0.2.21-pe-guided-pool.patch`)**:
+  - `v0.2.21` および `v0.2.34` でクリーン適用を確認済み（ファイル名は初出バージョンを維持）。
+  - `STRATA_TURBO_GUIDED=1` は、`STRATA_POOL_DEP=1`（既定 ON）・非静的分割・非 NUMA 構成の `dep_task` においてタスク番号に応じた累積重み傾斜分割（序盤大きく・終盤細かく）を有効にします（P/E コアを直接識別して割り当てるものではありません）。
+- **PGO ビルド（任意）**:
+  - `--pgo-gen <dir>` で採取した実トラフィックの `.gcda` を `--pgo-use <dir>` に渡します（旧バージョンのプロファイル流用は不可）。
