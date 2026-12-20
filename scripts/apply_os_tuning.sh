@@ -60,11 +60,11 @@ fi
 echo ""
 echo "=== 4. Static HugePages (48 GiB = 24576 x 2 MiB) ==="
 if [[ "$WITH_HUGEPAGES" -eq 1 ]]; then
-  if pgrep -f "/strata --serve" >/dev/null 2>&1; then
-    echo "ERROR: strata is currently running. Stop strata-llm.service first so RAM is free before allocating HugePages:" >&2
-    echo "  systemctl --user stop strata-llm.service" >&2
+  if pgrep -f "/strata --serve" >/dev/null 2>&1 || pgrep -f '(^|/)strata-nemochonk([[:space:]]|$)' >/dev/null 2>&1; then
+    echo "ERROR: strata / strata-nemochonk is currently running. Stop strata-llm.service / strata-nemochonk.service first so RAM is free before allocating HugePages:" >&2
+    echo "  systemctl --user stop strata-llm.service strata-nemochonk.service" >&2
     echo "  sudo bash $0 --with-hugepages" >&2
-    echo "  systemctl --user start strata-llm.service" >&2
+    echo "  systemctl --user start strata-nemochonk.service" >&2
     exit 1
   fi
   sysctl -w vm.nr_hugepages=24576

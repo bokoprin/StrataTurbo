@@ -112,8 +112,8 @@ fi
 
 RUST_LIB=""
 if [[ "$ENABLE_RUST" == "1" ]]; then
-  if [[ ! -d "$RUST_DIR" ]]; then
-    echo "ERROR: STRATA_ENABLE_RUST=1 but Rust directory not found: $RUST_DIR" >&2
+  if [[ ! -d "$RUST_DIR" ]] || [[ ! -d "${RUST_DIR}/src" ]]; then
+    echo "ERROR: STRATA_ENABLE_RUST=1 but Rust source directory (${RUST_DIR}/src) not found (uncommitted/missing)." >&2
     exit 1
   fi
   if ! grep -rq "STRATA_RAPTORLAKE_RS_LIB" "${REPO_DIR}/engine/CMakeLists.txt" "${REPO_DIR}/engine/cmake" 2>/dev/null; then

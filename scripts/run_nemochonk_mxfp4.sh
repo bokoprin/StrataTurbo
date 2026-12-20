@@ -13,7 +13,9 @@ MODEL_DIR="${STRATA_NEMOCHONK_MODEL_DIR:-${HOME}/strata-data/models/nemochonk-na
 MMPROJ="${STRATA_NEMOCHONK_MMPROJ:-${MODEL_DIR}/mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf}"
 HOST="${STRATA_NEMOCHONK_HOST:-127.0.0.1}"
 PORT="${STRATA_NEMOCHONK_PORT:-18080}"
-CTX="${STRATA_NEMOCHONK_CTX:-32768}"
+CTX="${STRATA_NEMOCHONK_CTX:-262144}"
+# Layer-Major prefill enabled with 256 MiB VRAM safety margin in v0.2.35 patch (JA 32K PASS at 1,736 tok/s).
+export STRATA_LAYER_MAJOR_PF="${STRATA_LAYER_MAJOR_PF:-1}"
 MTP_DEPTH="${STRATA_NEMOCHONK_MTP_DEPTH:-2}"
 PROMOTE="${STRATA_NEMOCHONK_PROMOTE:-8}"
 CHUNK="${STRATA_NEMOCHONK_CHUNK:-1024}"
@@ -47,8 +49,8 @@ for req in params.json tekken.json consolidated.safetensors.index.json; do
   fi
 done
 
-if pgrep -f "/strata --serve" >/dev/null 2>&1; then
-  echo "ERROR: Another Strata engine process is already running. Stop strata-llm.service first to avoid VRAM/RAM OOM." >&2
+if pgrep -f "/strata --serve" >/dev/null 2>&1 || pgrep -f '(^|/)strata-nemochonk([[:space:]]|$)' >/dev/null 2>&1; then
+  echo "ERROR: Another Strata engine process (strata or strata-nemochonk) is already running. Stop strata-llm.service / strata-nemochonk.service first to avoid VRAM/RAM OOM." >&2
   exit 1
 fi
 

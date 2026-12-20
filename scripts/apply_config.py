@@ -11,9 +11,9 @@ import sys
 import time
 import urllib.request
 
-BASELINE_PROFILE = "/home/shinsuke/StrataTurbo/backups/strata-ud-iq3_xxs.json.baseline"
+BASELINE_PROFILE = "/home/shinsuke/StrataTurbo/configs/baseline/strata-ud-iq3_xxs.json.baseline"
 TARGET_PROFILE = "/home/shinsuke/strata-data/config/strata-ud-iq3_xxs.json"
-BASELINE_SERVICE = "/home/shinsuke/StrataTurbo/backups/strata-llm.service.baseline"
+BASELINE_SERVICE = "/home/shinsuke/StrataTurbo/configs/baseline/strata-llm.service.baseline"
 TARGET_SERVICE = "/home/shinsuke/.config/systemd/user/strata-llm.service"
 HEALTH_URL = "http://127.0.0.1:18080/health"
 
@@ -54,7 +54,8 @@ def remove_flag(args_list, flag):
         "--prefill", "--spec", "--max-context", "--kv", "--kv-resident",
         "--vram-reserve-mib", "--pool-workers", "--pool-affinity", "--aux-cpus",
         "--adapt-min-gain", "--draft-cap", "--draft-conf", "--lookup-chain",
-        "--lookup-max-t", "--ple-io",
+        "--lookup-max-t", "--ple-io", "--draft-model", "--draft", "--draft-fallback",
+        "--mtp-draft-vocab", "--spec-min-p",
     }
     while i < len(args_list):
         if args_list[i] == flag:

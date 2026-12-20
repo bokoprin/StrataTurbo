@@ -1,5 +1,7 @@
 [Unit]
 Description=Strata API
+Conflicts=strata-nemochonk.service
+After=strata-nemochonk.service
 
 [Service]
 Type=simple

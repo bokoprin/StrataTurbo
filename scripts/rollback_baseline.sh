@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BACKUP_DIR="/home/shinsuke/StrataTurbo/backups"
+BACKUP_DIR="/home/shinsuke/StrataTurbo/configs/baseline"
 PROFILE_DST="/home/shinsuke/strata-data/config/strata-ud-iq3_xxs.json"
 SERVICE_DST="/home/shinsuke/.config/systemd/user/strata-llm.service"
 
