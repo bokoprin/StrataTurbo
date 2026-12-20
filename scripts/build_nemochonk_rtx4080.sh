@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build Strata Mistral 5 NemoChonk engine (strata-nemochonk) natively for RTX 4080 (sm_89) + Raptor Lake
 # Usage:
-#   bash scripts/build_nemochonk_rtx4080.sh [--test] [--no-patch]
+#   bash scripts/build_nemochonk_rtx4080.sh [--test] [--no-patch] [--pgo-gen DIR | --pgo-use DIR]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,6 +10,9 @@ BUILD_DIR="${STRATA_NEMOCHONK_BUILD_DIR:-${ROOT_DIR}/build/rtx4080-nemochonk}"
 PATCH_FILE="${STRATA_NEMOCHONK_PATCH:-${ROOT_DIR}/patches/v0.2.35-nemochonk-rtx4080-turbo.patch}"
 CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.8}"
 BUILD_JOBS="${STRATA_BUILD_JOBS:-$(nproc)}"
+ENABLE_LTO="${STRATA_LTO:-0}"
+PGO_GEN_DIR=""
+PGO_USE_DIR=""
 RUN_TEST=0
 APPLY_PATCH=1
 
@@ -17,6 +20,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --test) RUN_TEST=1; shift ;;
     --no-patch) APPLY_PATCH=0; shift ;;
+    --pgo-gen) PGO_GEN_DIR="${2:-}"; shift 2 ;;
+    --pgo-use) PGO_USE_DIR="${2:-}"; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -51,6 +56,17 @@ if [[ "$APPLY_PATCH" -eq 1 && -f "$PATCH_FILE" ]]; then
 fi
 
 CXX_FLAGS="-O3 -march=raptorlake -mtune=raptorlake -fno-semantic-interposition -fomit-frame-pointer"
+if [[ "$ENABLE_LTO" == "1" ]]; then
+  CXX_FLAGS="${CXX_FLAGS} -flto=auto"
+fi
+if [[ -n "$PGO_GEN_DIR" ]]; then
+  mkdir -p "$PGO_GEN_DIR"
+  PGO_GEN_DIR="$(cd "$PGO_GEN_DIR" && pwd)"
+  CXX_FLAGS="${CXX_FLAGS} -fprofile-generate=${PGO_GEN_DIR}"
+elif [[ -n "$PGO_USE_DIR" ]]; then
+  PGO_USE_DIR="$(cd "$PGO_USE_DIR" && pwd)"
+  CXX_FLAGS="${CXX_FLAGS} -fprofile-use=${PGO_USE_DIR} -fprofile-correction -Werror=missing-profile"
+fi
 CUDA_FLAGS="-Xptxas -O3 --extra-device-vectorization"
 
 cmake -G Ninja \

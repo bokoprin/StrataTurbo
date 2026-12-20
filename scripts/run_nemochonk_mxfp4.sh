@@ -14,14 +14,23 @@ MMPROJ="${STRATA_NEMOCHONK_MMPROJ:-${MODEL_DIR}/mmproj-NemoChonk-Nano-95B-A7B-Pr
 HOST="${STRATA_NEMOCHONK_HOST:-127.0.0.1}"
 PORT="${STRATA_NEMOCHONK_PORT:-18080}"
 CTX="${STRATA_NEMOCHONK_CTX:-262144}"
-# Layer-Major prefill enabled with 256 MiB VRAM safety margin in v0.2.35 patch (JA 32K PASS at 1,736 tok/s).
-export STRATA_LAYER_MAJOR_PF="${STRATA_LAYER_MAJOR_PF:-1}"
+KV="${STRATA_NEMOCHONK_KV:-q8_0}"
+VRAM_RESERVE_GB="${STRATA_NEMOCHONK_VRAM_RESERVE_GB:-0.55}"
 MTP_DEPTH="${STRATA_NEMOCHONK_MTP_DEPTH:-2}"
+MTP_ADAPTIVE="${STRATA_NEMOCHONK_MTP_ADAPTIVE:-0}"
+CUDA_GRAPH="${STRATA_NEMOCHONK_CUDA_GRAPH:-0}"
+LOOKUP="${STRATA_NEMOCHONK_LOOKUP:-0}"
+LOOKUP_MAX_T="${STRATA_NEMOCHONK_LOOKUP_MAX_T:-5}"
 PROMOTE="${STRATA_NEMOCHONK_PROMOTE:-8}"
 CHUNK="${STRATA_NEMOCHONK_CHUNK:-1024}"
 ELASTIC="${STRATA_NEMOCHONK_ELASTIC:-1}"
 EXPERT_PROFILE="${STRATA_NEMOCHONK_EXPERT_PROFILE:-auto}"
 SERVED_NAME="${STRATA_NEMOCHONK_SERVED_NAME:-nemochonk-nano-95b-mxfp4}"
+
+export STRATA_LAYER_MAJOR_PF="${STRATA_LAYER_MAJOR_PF:-1}"
+export STRATA_LM_RESERVE_MIB="${STRATA_LM_RESERVE_MIB:-192}"
+export STRATA_HOST_HUGEPAGE="${STRATA_HOST_HUGEPAGE:-1}"
+export STRATA_CPU_MXFP4_VNNI_MIN_T="${STRATA_CPU_MXFP4_VNNI_MIN_T:-16}"
 
 for kv in "PORT:$PORT" "CTX:$CTX" "MTP_DEPTH:$MTP_DEPTH" "PROMOTE:$PROMOTE" "CHUNK:$CHUNK" "ELASTIC:$ELASTIC"; do
   k="${kv%%:*}"; v="${kv#*:}"
@@ -58,12 +67,18 @@ ARGS=(
   --model "$MODEL_DIR"
   --gpus 1
   --ctx "$CTX"
+  --kv "$KV"
+  --vram-reserve-gb "$VRAM_RESERVE_GB"
   --elastic "$ELASTIC"
   --promote "$PROMOTE"
   --chunk "$CHUNK"
   --expert-profile "$EXPERT_PROFILE"
   --mtp 1
   --mtp-depth "$MTP_DEPTH"
+  --mtp-adaptive "$MTP_ADAPTIVE"
+  --cuda-graph "$CUDA_GRAPH"
+  --lookup "$LOOKUP"
+  --lookup-max-t "$LOOKUP_MAX_T"
   --port "$PORT"
   --host "$HOST"
   --served-model-name "$SERVED_NAME"
@@ -75,5 +90,5 @@ else
   echo "[StrataTurbo] WARNING: mmproj not found at ${MMPROJ}; starting without vision encoder." >&2
 fi
 
-echo "[StrataTurbo] Starting ${EXE} (${SERVED_NAME}, ctx=${CTX}, chunk=${CHUNK}, mtp_depth=${MTP_DEPTH}, elastic=${ELASTIC}, promote=${PROMOTE}, eprof=${EXPERT_PROFILE}) on ${HOST}:${PORT}"
+echo "[StrataTurbo] Starting ${EXE} (${SERVED_NAME}, ctx=${CTX}, kv=${KV}, res=${VRAM_RESERVE_GB}G, chunk=${CHUNK}, mtp_depth=${MTP_DEPTH}, adapt=${MTP_ADAPTIVE}, graph=${CUDA_GRAPH}, lookup=${LOOKUP}, elastic=${ELASTIC}, promote=${PROMOTE}, eprof=${EXPERT_PROFILE}) on ${HOST}:${PORT}"
 exec "$EXE" "${ARGS[@]}"

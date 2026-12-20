@@ -27,7 +27,7 @@ index 89bc5f83b..bdebb7db0 100644
                                  COMPILE_OPTIONS "-O3;-ffp-contract=off;-mno-avx;-mno-avx2;-mno-fma;-mno-f16c")
      set_source_files_properties(${_engine_root}/src/quant/x86/sk_codecs_avx2.cpp PROPERTIES
 diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.cpp b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
-index 608d761ec..ac0ee7aa1 100644
+index 608d761ec..0a6540fb2 100644
 --- a/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 +++ b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 @@ -4,7 +4,11 @@
@@ -80,19 +80,30 @@ index 608d761ec..ac0ee7aa1 100644
      if (nc_cpu_has_avx2()) return "avx2-fma";
  #if defined(__aarch64__) || defined(_M_ARM64)
      return "neon";
-@@ -606,6 +640,11 @@ int nc_auto_cpu_threads() {
+@@ -606,6 +640,22 @@ int nc_auto_cpu_threads() {
  
  CpuMxfp4Pool::CpuMxfp4Pool(int num_threads) {
      use_avx2_ = nc_cpu_has_avx2();
 +    use_vnni_ = nc_cpu_has_avx_vnni();
 +    vnni_prefill_only_ = true;
++    vnni_min_t_ = 16;
 +    if (const char* env = std::getenv("STRATA_CPU_MXFP4_VNNI")) {
-+        if (env[0] == '1' || env[0] == 'a') vnni_prefill_only_ = false;
++        if (env[0] == '1' || env[0] == 'a') {
++            vnni_prefill_only_ = false;
++            vnni_min_t_ = 1;
++        }
++    }
++    if (const char* env_mt = std::getenv("STRATA_CPU_MXFP4_VNNI_MIN_T")) {
++        int v = std::atoi(env_mt);
++        if (v >= 1) {
++            vnni_min_t_ = v;
++            vnni_prefill_only_ = (v > 1);
++        }
 +    }
      if (num_threads <= 0) {
          num_threads_ = nc_auto_cpu_threads();
      } else {
-@@ -786,6 +825,48 @@ void CpuMxfp4Pool::run_single_range(int tid) {
+@@ -786,6 +836,48 @@ void CpuMxfp4Pool::run_single_range(int tid) {
              const int ioff = grp_inter_off_[g_i];
  
              if (grp.fmt == ExpertFmt::MXFP4) {
@@ -141,7 +152,7 @@ index 608d761ec..ac0ee7aa1 100644
                  if (cnt == 1) {
                      const float* x = cur_latent_all_ + static_cast<size_t>(grp.token_idx[0]) * H;
                      float* dst = inter_buf_.data() + static_cast<size_t>(ioff) * I;
-@@ -914,6 +995,48 @@ void CpuMxfp4Pool::run_single_range(int tid) {
+@@ -914,6 +1006,48 @@ void CpuMxfp4Pool::run_single_range(int tid) {
              const int ioff = grp_inter_off_[g_i];
  
              if (grp.fmt == ExpertFmt::MXFP4) {
@@ -190,7 +201,7 @@ index 608d761ec..ac0ee7aa1 100644
                  if (cnt == 1) {
                      const float* x = inter_buf_.data() + static_cast<size_t>(ioff) * I;
                      float* dst = my_out + static_cast<size_t>(grp.token_idx[0]) * H;
-@@ -1022,12 +1145,16 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+@@ -1022,12 +1156,16 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
      int total_toks = 0;
      has_sk_groups_ = false;
      has_kq_groups_ = false;
@@ -203,12 +214,12 @@ index 608d761ec..ac0ee7aa1 100644
 +        else if (groups[g].fmt == ExpertFmt::MXFP4) has_mxfp4_groups_ = true;
 +        else has_sk_groups_ = true;
      }
-+    active_vnni_ = use_vnni_ && (!vnni_prefill_only_ || n_tokens >= 16);
++    active_vnni_ = use_vnni_ && (!vnni_prefill_only_ || n_tokens >= vnni_min_t_);
 +    const bool need_q8 = has_kq_groups_ || (active_vnni_ && has_mxfp4_groups_);
      cur_total_group_toks_ = total_toks;
  
      if (has_sk_groups_) {
-@@ -1039,7 +1166,7 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+@@ -1039,7 +1177,7 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
              strata::quant::sk::quantize_q8_1_g64(rot.data(), sk_x_q8_.data() + static_cast<size_t>(t) * q8_per_H, static_cast<size_t>(latent_dim));
          }
      }
@@ -217,7 +228,7 @@ index 608d761ec..ac0ee7aa1 100644
          const size_t kq_per_H = static_cast<size_t>(latent_dim >> 5);
          kq_x_q8_.resize(static_cast<size_t>(n_tokens) * kq_per_H);
          for (int t = 0; t < n_tokens; ++t) {
-@@ -1074,7 +1201,7 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+@@ -1074,7 +1212,7 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
      };
  
      run_phase(0);
@@ -227,7 +238,7 @@ index 608d761ec..ac0ee7aa1 100644
              run_phase(2);
          } else {
 diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.hpp b/engine/src/nemochonk/nc_cpu_mxfp4.hpp
-index f9b67b953..c7d79e308 100644
+index f9b67b953..4c6829ffb 100644
 --- a/engine/src/nemochonk/nc_cpu_mxfp4.hpp
 +++ b/engine/src/nemochonk/nc_cpu_mxfp4.hpp
 @@ -56,6 +56,7 @@ struct CpuExpertTask {
@@ -238,17 +249,18 @@ index f9b67b953..c7d79e308 100644
  
  // Logical CPUs this process may run on: its affinity mask on Linux (a container cpuset, taskset, numactl),
  // std::thread::hardware_concurrency() elsewhere. Always >= 1.
-@@ -104,6 +105,9 @@ private:
+@@ -104,6 +105,10 @@ private:
  
      int num_threads_ = 1;
      bool use_avx2_ = false;
 +    bool use_vnni_ = false;
 +    bool vnni_prefill_only_ = true;
++    int  vnni_min_t_ = 16;
 +    bool active_vnni_ = false;
      std::vector<std::thread> workers_;
      std::atomic<bool> stop_{false};
      std::atomic<uint64_t> epoch_{0};
-@@ -124,6 +128,7 @@ private:
+@@ -124,6 +129,7 @@ private:
      // Pre-transformed activation caches
      bool has_sk_groups_ = false;
      bool has_kq_groups_ = false;
@@ -256,7 +268,7 @@ index f9b67b953..c7d79e308 100644
      int  cur_total_group_toks_ = 0;
      std::vector<strata::quant::sk::BlockQ8_1_G64> sk_x_q8_;
      std::vector<NcCpuActQ8_1> kq_x_q8_;
-@@ -179,4 +184,14 @@ void nc_q8_0_row_multi_tok_avx2_impl(const uint8_t* row, const NcCpuActQ8_1* con
+@@ -179,4 +185,14 @@ void nc_q8_0_row_multi_tok_avx2_impl(const uint8_t* row, const NcCpuActQ8_1* con
  void nc_f32_to_bf16_avx2_impl(const float* src, uint16_t* dst, size_t n) noexcept;
  #endif
  
@@ -474,7 +486,7 @@ index 000000000..bea034053
 +
 +}  // namespace strata::nemochonk
 diff --git a/engine/src/nemochonk/nc_engine.cu b/engine/src/nemochonk/nc_engine.cu
-index 4f85c2746..de2b1057c 100644
+index 4f85c2746..6b72d2707 100644
 --- a/engine/src/nemochonk/nc_engine.cu
 +++ b/engine/src/nemochonk/nc_engine.cu
 @@ -10,6 +10,10 @@
@@ -782,7 +794,7 @@ index 4f85c2746..de2b1057c 100644
              out.bf16 = g.dev_alloc<__nv_bfloat16>((size_t)total_N * (size_t)K, err);
              if (!out.bf16) return false;
              NC_CUDA_CHECK(cudaMemcpy(out.bf16, buf.data(), (size_t)total_N * (size_t)K * 2, cudaMemcpyHostToDevice));
-@@ -1416,7 +1635,29 @@ struct NcEngine::Impl {
+@@ -1416,7 +1635,32 @@ struct NcEngine::Impl {
              cur_off = (cur_off + sl.nbytes + 63u) & ~size_t(63);
          }
          m.host_arena_bytes = cur_off;
@@ -791,7 +803,10 @@ index 4f85c2746..de2b1057c 100644
 +#ifdef __linux__
 +            void* hp = nullptr;
 +            if (posix_memalign(&hp, 2 * 1024 * 1024, cur_off) == 0 && hp != nullptr) {
-+                (void)madvise(hp, cur_off, MADV_HUGEPAGE);
++                const char* env_hp = std::getenv("STRATA_HOST_HUGEPAGE");
++                if (env_hp && env_hp[0] == '1') {
++                    (void)madvise(hp, cur_off, MADV_HUGEPAGE);
++                }
 +                m.host_arena.reset(static_cast<uint8_t*>(hp));
 +            } else {
 +                m.host_arena.reset(static_cast<uint8_t*>(std::malloc(cur_off)));
@@ -813,7 +828,7 @@ index 4f85c2746..de2b1057c 100644
  
          // Load host-resident experts in parallel
          const int n_thr = std::min(16, nc_usable_cpu_count());   // the affinity mask, not every online CPU
-@@ -1960,7 +2201,19 @@ struct NcEngine::Impl {
+@@ -1960,7 +2204,22 @@ struct NcEngine::Impl {
              cur_off = (cur_off + m.eb.total() + 63u) & ~size_t(63);
          }
          m.host_arena_bytes = cur_off;
@@ -822,7 +837,10 @@ index 4f85c2746..de2b1057c 100644
 +#ifdef __linux__
 +            void* hp = nullptr;
 +            if (posix_memalign(&hp, 2 * 1024 * 1024, cur_off) == 0 && hp != nullptr) {
-+                (void)madvise(hp, cur_off, MADV_HUGEPAGE);
++                const char* env_hp = std::getenv("STRATA_HOST_HUGEPAGE");
++                if (env_hp && env_hp[0] == '1') {
++                    (void)madvise(hp, cur_off, MADV_HUGEPAGE);
++                }
 +                m.host_arena.reset(static_cast<uint8_t*>(hp));
 +            } else {
 +                m.host_arena.reset(static_cast<uint8_t*>(std::malloc(cur_off)));
@@ -834,7 +852,7 @@ index 4f85c2746..de2b1057c 100644
  
          const int n_thr = std::min(16, nc_usable_cpu_count());   // the affinity mask, not every online CPU
          if (cur_off > 0) {
-@@ -2252,6 +2505,7 @@ struct NcEngine::Impl {
+@@ -2252,6 +2511,7 @@ struct NcEngine::Impl {
          std::vector<CpuExpertGroup> cpu_groups;
          std::vector<std::pair<int, std::vector<std::pair<int32_t, float>>>> cold_pcie;
          std::vector<int> promote_candidates;
@@ -842,7 +860,7 @@ index 4f85c2746..de2b1057c 100644
          uint64_t pre_chunk_lru = 0;
      };
  
-@@ -2343,6 +2597,7 @@ struct NcEngine::Impl {
+@@ -2343,6 +2603,7 @@ struct NcEngine::Impl {
          plan.cpu_groups.clear();
          plan.cold_pcie.clear();
          plan.promote_candidates.clear();
@@ -850,7 +868,7 @@ index 4f85c2746..de2b1057c 100644
          plan.pre_chunk_lru = m.lru_clock;
          plan.n_gpu_tasks = 0;
          plan.n_gpu_groups = 0;
-@@ -2547,6 +2802,55 @@ struct NcEngine::Impl {
+@@ -2547,6 +2808,55 @@ struct NcEngine::Impl {
              const size_t base_gpu_g = (cfg.expert_latent_dim > 1024) ? 4 : 8;
              const size_t max_gpu_g  = (T >= 32 && nc_tc_ok(g.sm_version) && mxfp4_tc_shape) ? 64 : base_gpu_g;
              const size_t max_peer_g = (T >= 32 && peer.active() && nc_tc_ok(peer.sm_version) && mxfp4_tc_shape) ? 64 : base_gpu_g;
@@ -906,7 +924,7 @@ index 4f85c2746..de2b1057c 100644
  
              GpuGroupPacket* hgp = nullptr;
              GpuGroupPacket* php = nullptr;
-@@ -2622,7 +2926,9 @@ struct NcEngine::Impl {
+@@ -2622,7 +2932,9 @@ struct NcEngine::Impl {
                  }
                  auto& cb = cpu_buckets[(size_t)e];
                  if (!cb.empty()) {
@@ -917,7 +935,7 @@ index 4f85c2746..de2b1057c 100644
                          plan.cold_pcie.push_back({e, std::move(cb)});
                      } else {
                          for (size_t i = 0; i < cb.size(); i += 8) {
-@@ -2913,6 +3219,137 @@ struct NcEngine::Impl {
+@@ -2913,6 +3225,137 @@ struct NcEngine::Impl {
              }
          }
  
@@ -1055,7 +1073,7 @@ index 4f85c2746..de2b1057c 100644
          // PR #4: join Peer GPU output EXACTLY ONCE here after primary GPU experts launch (true 3-way GPU0 + GPU1 + CPU overlap!)
          if (plan.n_peer_tasks > 0 && peer.active()) {
              const int n_lat = T * L;
-@@ -3063,8 +3500,9 @@ NcEngine::~NcEngine() { unload(); }
+@@ -3063,8 +3506,9 @@ NcEngine::~NcEngine() { unload(); }
  void NcEngine::unload() {
      if (!impl_) return;
      if (!impl_->eprof_path.empty() && cfg_.num_moe_layers > 0 && cfg_.num_experts > 0) {
@@ -1067,7 +1085,7 @@ index 4f85c2746..de2b1057c 100644
          bool any_new = false;
          int moe_idx = 0;
          for (const auto& bw : impl_->blocks) {
-@@ -3079,7 +3517,15 @@ void NcEngine::unload() {
+@@ -3079,7 +3523,15 @@ void NcEngine::unload() {
              }
              moe_idx++;
          }
@@ -1084,7 +1102,7 @@ index 4f85c2746..de2b1057c 100644
      }
      impl_->eprof_path.clear();
      impl_->eprof_counts.clear();
-@@ -3092,12 +3538,20 @@ void NcEngine::unload() {
+@@ -3092,12 +3544,20 @@ void NcEngine::unload() {
              cudaEventDestroy(bw.moe.promo_ev);
              bw.moe.promo_ev = nullptr;
          }
@@ -1105,7 +1123,7 @@ index 4f85c2746..de2b1057c 100644
      if (impl_->peer.active()) impl_->peer.free_all(impl_->gpus.empty() ? 0 : impl_->gpus[0].dev_id);
      for (auto& g : impl_->gpus) g.free_all();
      impl_->gpus.clear();
-@@ -3108,6 +3562,7 @@ void NcEngine::unload() {
+@@ -3108,6 +3568,7 @@ void NcEngine::unload() {
      impl_->tok_emb_raw.reset();
      impl_->tok_emb_f32_tmp.clear();
      if (impl_->h_emb_stage) { cudaFreeHost(impl_->h_emb_stage); impl_->h_emb_stage = nullptr; }
@@ -1113,7 +1131,7 @@ index 4f85c2746..de2b1057c 100644
      if (impl_->h_streams_bridge) { cudaFreeHost(impl_->h_streams_bridge); impl_->h_streams_bridge = nullptr; }
      impl_->cpu_pool.reset();
      impl_->st.close();
-@@ -3457,6 +3912,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3457,6 +3918,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
      const int K = cfg_.num_experts_per_tok;
  
      NC_CUDA_CHECK(cudaMallocHost(&impl_->h_emb_stage, (size_t)Tmax * H * sizeof(uint16_t)));
@@ -1121,7 +1139,7 @@ index 4f85c2746..de2b1057c 100644
      NC_CUDA_CHECK(cudaMallocHost(&impl_->h_streams_bridge, (size_t)Tmax * R * H * sizeof(float)));
  
      for (int gi = 0; gi < n_gpus; ++gi) {
-@@ -3902,6 +4358,29 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3902,6 +4364,29 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
          }
      }
  
@@ -1151,7 +1169,7 @@ index 4f85c2746..de2b1057c 100644
      int peer_slots_per_layer = 0;
      if (opts.peer_device >= 0) {
          if (n_gpus != 1 || opts.peer_device == opts.gpu_ids[0]) {
-@@ -3999,7 +4478,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -3999,7 +4484,8 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
      }
  
      impl_->eprof_path = Impl::resolve_eprof_path(opts);
@@ -1161,7 +1179,7 @@ index 4f85c2746..de2b1057c 100644
  
      int total_vram_exp = 0;
      int total_peer_exp = 0;
-@@ -4023,7 +4503,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -4023,7 +4509,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
                  gpu_moes.push_back({&impl_->blocks[(size_t)b].moe, blk_moe_idx[(size_t)b]});
              }
          }
@@ -1170,7 +1188,7 @@ index 4f85c2746..de2b1057c 100644
  
          size_t reserve_b = (size_t)(opts.vram_reserve_gib * 1024.0 * 1024.0 * 1024.0);
          size_t avail_b = (free_b > reserve_b) ? (free_b - reserve_b) : 0;
-@@ -4066,7 +4546,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+@@ -4066,7 +4552,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
          for (auto& pr : gpu_moes) {
              MoeLayerWeights* mp = pr.first;
              const int mi = pr.second;
@@ -1179,7 +1197,7 @@ index 4f85c2746..de2b1057c 100644
                  ? (impl_->eprof_counts.data() + (size_t)mi * cfg_.num_experts) : nullptr;
              const bool use_gguf_exp = (mp->gguf_src != nullptr);
              PeerCtx* peer_arg = (gi == 0 && impl_->peer.active()) ? &impl_->peer : nullptr;
-@@ -4510,6 +4990,537 @@ bool NcEngine::forward_input_impl(const int* token_ids, const uint16_t* emb_bf16
+@@ -4510,6 +4996,552 @@ bool NcEngine::forward_input_impl(const int* token_ids, const uint16_t* emb_bf16
      }
  
      const bool do_dump = !opts_.dump_taps_dir.empty() && !impl_->taps_dumped;
@@ -1216,11 +1234,12 @@ index 4f85c2746..de2b1057c 100644
 +        float* d_super_lat_acc = nullptr;
 +        // Reserve safety margin for Elastic KV expansion & cuBLAS workspace (fixes ctx=262K JA 32K OOM/IMA)
 +        size_t free_vram = 0, total_vram = 0;
-+        cudaMemGetInfo(&free_vram, &total_vram);
-+        size_t safety_margin = (size_t)256 * 1024 * 1024;
++        cudaError_t mi_err = cudaMemGetInfo(&free_vram, &total_vram);
++        if (mi_err != cudaSuccess) { free_vram = 0; cudaGetLastError(); }
++        size_t safety_margin = (size_t)192 * 1024 * 1024;
 +        if (const char* env_sm = std::getenv("STRATA_LM_RESERVE_MIB")) {
 +            int v = std::atoi(env_sm);
-+            if (v >= 64) safety_margin = (size_t)v * 1024 * 1024;
++            if (v >= 64 && v <= 8192) safety_margin = (size_t)v * 1024 * 1024;
 +        }
 +        const size_t usable_vram = (free_vram > safety_margin) ? (free_vram - safety_margin) : 0;
 +
@@ -1230,16 +1249,30 @@ index 4f85c2746..de2b1057c 100644
 +            size_t b_lin = (size_t)S_alloc * L * sizeof(__nv_bfloat16);
 +            size_t b_lac = (size_t)S_alloc * L * sizeof(float);
 +            if (b_str + b_lin + b_lac <= usable_vram &&
-+                cudaMalloc(&d_super_streams, b_str) == cudaSuccess &&
-+                cudaMalloc(&d_super_lat_in,  b_lin) == cudaSuccess &&
-+                cudaMalloc(&d_super_lat_acc, b_lac) == cudaSuccess) {
++                cudaMallocAsync(&d_super_streams, b_str, g.stream) == cudaSuccess &&
++                cudaMallocAsync(&d_super_lat_in,  b_lin, g.stream) == cudaSuccess &&
++                cudaMallocAsync(&d_super_lat_acc, b_lac, g.stream) == cudaSuccess) {
 +                break;
 +            }
 +            cudaGetLastError();
-+            if (d_super_streams) { cudaFree(d_super_streams); d_super_streams = nullptr; }
-+            if (d_super_lat_in)  { cudaFree(d_super_lat_in);  d_super_lat_in  = nullptr; }
-+            if (d_super_lat_acc) { cudaFree(d_super_lat_acc); d_super_lat_acc = nullptr; }
++            if (d_super_streams) { cudaFreeAsync(d_super_streams, g.stream); d_super_streams = nullptr; }
++            if (d_super_lat_in)  { cudaFreeAsync(d_super_lat_in, g.stream);  d_super_lat_in  = nullptr; }
++            if (d_super_lat_acc) { cudaFreeAsync(d_super_lat_acc, g.stream); d_super_lat_acc = nullptr; }
 +            S_alloc /= 2;
++        }
++        {
++            static bool lm_logged_once = false;
++            const char* env_lml = std::getenv("STRATA_LM_LOG");
++            const bool want_log = (env_lml && env_lml[0] == '1') || !lm_logged_once;
++            if (want_log) {
++                lm_logged_once = true;
++                std::fprintf(stderr,
++                    "[nc-lm] T=%d free=%.1f MiB margin=%.1f MiB usable=%.1f MiB -> S_alloc=%d (%s)\n",
++                    T, free_vram / (1024.0 * 1024.0), safety_margin / (1024.0 * 1024.0),
++                    usable_vram / (1024.0 * 1024.0),
++                    (d_super_streams && d_super_lat_in && d_super_lat_acc) ? S_alloc : 0,
++                    (d_super_streams && d_super_lat_in && d_super_lat_acc) ? "LAYER_MAJOR" : "FALLBACK_CHUNK_MAJOR");
++            }
 +        }
 +
 +        if (d_super_streams && d_super_lat_in && d_super_lat_acc) {
@@ -1261,9 +1294,9 @@ index 4f85c2746..de2b1057c 100644
 +            float*   h_sup_twts = g.h_sup_twts;
 +
 +            auto cleanup_lm = [&]() {
-+                if (d_super_streams) cudaFree(d_super_streams);
-+                if (d_super_lat_in)  cudaFree(d_super_lat_in);
-+                if (d_super_lat_acc) cudaFree(d_super_lat_acc);
++                if (d_super_streams) cudaFreeAsync(d_super_streams, g.stream);
++                if (d_super_lat_in)  cudaFreeAsync(d_super_lat_in, g.stream);
++                if (d_super_lat_acc) cudaFreeAsync(d_super_lat_acc, g.stream);
 +            };
 +
 +            if (!h_sup_tids || !h_sup_twts) {
