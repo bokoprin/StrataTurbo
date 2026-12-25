@@ -1,0 +1,158 @@
+{
+  "c2048_r384_bm32": {
+    "short_ja": {
+      "iq": "19/61 IQ* matrices -> R4 TC tiles (0.77 GiB headroom shadow, 12.9 ms)",
+      "vram": "14.52 GiB",
+      "pp_ms": 67.67,
+      "pp_tps": 532.0,
+      "draft_ms": 4.67,
+      "tgt_ms": 26.64,
+      "rounds": 147,
+      "tok_s": 54.14
+    },
+    "code_lru": {
+      "iq": "19/61 IQ* matrices -> R4 TC tiles (0.77 GiB headroom shadow, 4.4 ms)",
+      "vram": "14.52 GiB",
+      "pp_ms": 110.6,
+      "pp_tps": 632.9,
+      "draft_ms": 4.71,
+      "tgt_ms": 26.86,
+      "rounds": 168,
+      "tok_s": 94.71
+    },
+    "prefill_7k_ja": {
+      "iq": "19/61 IQ* matrices -> R4 TC tiles (0.77 GiB headroom shadow, 4.1 ms)",
+      "vram": "14.52 GiB",
+      "pp_ms": 2470.98,
+      "pp_tps": 2814.3,
+      "draft_ms": 4.78,
+      "tgt_ms": 27.63,
+      "rounds": 47,
+      "tok_s": 82.01
+    },
+    "prefill_28k_ja": {
+      "iq": "19/61 IQ* matrices -> R4 TC tiles (0.77 GiB headroom shadow, 4.7 ms)",
+      "vram": "14.52 GiB",
+      "pp_ms": 10297.99,
+      "pp_tps": 2688.5,
+      "draft_ms": 4.64,
+      "tgt_ms": 28.09,
+      "rounds": 34,
+      "tok_s": 109.49
+    },
+    "prefill_104k_ja": {
+      "iq": "19/61 IQ* matrices -> R4 TC tiles (0.77 GiB headroom shadow, 4.1 ms)",
+      "vram": "14.52 GiB",
+      "pp_ms": 50643.84,
+      "pp_tps": 2048.0,
+      "draft_ms": 5.25,
+      "tgt_ms": 42.1,
+      "rounds": 14,
+      "tok_s": 93.8
+    }
+  },
+  "c2048_r256_bm32": {
+    "short_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 90.1,
+      "pp_tps": 399.6,
+      "draft_ms": 5.4,
+      "tgt_ms": 36.31,
+      "rounds": 78,
+      "tok_s": 77.15
+    },
+    "code_lru": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 121.15,
+      "pp_tps": 577.8,
+      "draft_ms": 5.49,
+      "tgt_ms": 37.22,
+      "rounds": 164,
+      "tok_s": 71.83
+    },
+    "prefill_7k_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 2764.09,
+      "pp_tps": 2515.8,
+      "draft_ms": 5.51,
+      "tgt_ms": 37.35,
+      "rounds": 18,
+      "tok_s": 33.19
+    },
+    "prefill_28k_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 11051.26,
+      "pp_tps": 2505.2,
+      "draft_ms": 4.78,
+      "tgt_ms": 28.82,
+      "rounds": 46,
+      "tok_s": 80.85
+    },
+    "prefill_104k_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 50499.85,
+      "pp_tps": 2053.9,
+      "draft_ms": 5.24,
+      "tgt_ms": 41.89,
+      "rounds": 12,
+      "tok_s": 109.94
+    }
+  },
+  "c2048_r256_bm32_sel": {
+    "short_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 91.31,
+      "pp_tps": 394.3,
+      "draft_ms": 5.56,
+      "tgt_ms": 37.86,
+      "rounds": 78,
+      "tok_s": 74.13
+    },
+    "code_lru": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 123.82,
+      "pp_tps": 565.3,
+      "draft_ms": 5.57,
+      "tgt_ms": 37.93,
+      "rounds": 164,
+      "tok_s": 70.52
+    },
+    "prefill_7k_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 4.3 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 2758.26,
+      "pp_tps": 2521.2,
+      "draft_ms": 5.54,
+      "tgt_ms": 37.62,
+      "rounds": 18,
+      "tok_s": 32.97
+    },
+    "prefill_28k_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 10.7 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 11084.68,
+      "pp_tps": 2497.7,
+      "draft_ms": 4.78,
+      "tgt_ms": 28.88,
+      "rounds": 46,
+      "tok_s": 80.69
+    },
+    "prefill_104k_ja": {
+      "iq": "20/61 IQ* matrices -> R4 TC tiles (0.89 GiB headroom shadow, 13.5 ms)",
+      "vram": "14.64 GiB",
+      "pp_ms": 50665.02,
+      "pp_tps": 2047.2,
+      "draft_ms": 5.3,
+      "tgt_ms": 42.55,
+      "rounds": 12,
+      "tok_s": 108.28
+    }
+  }
+}

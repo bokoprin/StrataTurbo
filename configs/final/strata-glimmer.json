@@ -15,7 +15,9 @@
     "--parallel",
     "1",
     "--kv",
-    "auto"
+    "auto",
+    "--prefill-chunk",
+    "2048"
   ],
   "cwd": "/home/shinsuke/strata-data/config",
   "tokenizer": "/home/shinsuke/strata-data/models/glimmer/tokenizer",

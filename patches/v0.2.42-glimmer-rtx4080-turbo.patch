@@ -1,0 +1,21 @@
+diff --git a/engine/src/glimmer/glimmer_engine.cu b/engine/src/glimmer/glimmer_engine.cu
+index 72c7d8706..97a9560ba 100644
+--- a/engine/src/glimmer/glimmer_engine.cu
++++ b/engine/src/glimmer/glimmer_engine.cu
+@@ -3427,9 +3427,15 @@ struct GlimmerEngine::Impl {
+             const size_t cond_extra = (model.num_gpus == 1 && model.df_cfg.enabled) ? (384ull << 20) : 0u;
+             const size_t reserve = std::max<size_t>(2048ull << 20, total_b / 8u) + cond_extra;
+ #else
++            static const size_t iq_reserve_mib_ov = []() {
++                const char* v = std::getenv("GLIMMER_IQ_RESERVE_MIB");
++                return (v && v[0]) ? static_cast<size_t>(std::clamp(std::atoi(v), 64, 2048)) : 0u;
++            }();
+             const size_t reserve = (arch == GlimmerArchClass::Gb10)
+                                        ? std::max<size_t>(4096ull << 20, total_b / 10u)
+-                                       : std::max<size_t>(768ull << 20, total_b / 25u);
++                                       : (iq_reserve_mib_ov > 0u
++                                              ? (iq_reserve_mib_ov << 20)
++                                              : std::max<size_t>(768ull << 20, total_b / 25u));
+ #endif
+             budget[d] = (free_b > reserve) ? (free_b - reserve) : 0u;
+         }
