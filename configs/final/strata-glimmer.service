@@ -1,0 +1,22 @@
+[Unit]
+Description=Strata Muse Glimmer 1.5 30B GSQ-RCO-IQ3_S API (DFlash-2 + Vision CPU)
+Conflicts=strata-llm.service strata-nemochonk.service
+After=strata-llm.service strata-nemochonk.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/shinsuke/strata-data/config
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/home/shinsuke/StrataTurbo/src/Strata/terminal
+Environment=CUDA_HOME=/usr/local/cuda-12.8
+Environment=LD_LIBRARY_PATH=/usr/local/cuda-12.8/lib64
+UMask=0077
+ExecStart=/home/shinsuke/.local/share/strata/terminal/current/python/bin/python3.12 -m serve.server --engine strata --config /home/shinsuke/strata-data/config/strata-glimmer.json --host 127.0.0.1 --port 18080
+Restart=no
+KillMode=control-group
+TimeoutStopSec=120
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

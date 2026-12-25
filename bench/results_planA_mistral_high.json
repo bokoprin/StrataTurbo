@@ -1,0 +1,30 @@
+{
+  "provider": "mistral-gpu",
+  "model": "nemochonk-nano-95b-mxfp4",
+  "thinking": "high",
+  "axis4_dir": "/tmp/exam_axis4_mistral",
+  "results": [
+    {
+      "id": "T3-2",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase2_cpp_traps.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・寿命問題・C++特有の罠・UBがあれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 64.51,
+      "answer": "`case2_cpp_traps.hpp` に3件の修正が必要な問題があります。\n\n1. **`ExtractTagView` がダングリング `string_view` を返す**\n   - 局所変数 `key` のバッファを指す view を返すため、関数終了後に使用すると UB になります。\n   - タグの view が欲しい場合は次が適切です。\n     ```cpp\n     return std::string_view(hdr.tag);\n     ```\n     `hdr` と `tag` が生存している間のみ有効です。`key` 自体が必要なら、戻り値を `std::string` に変更してください。\n\n2. **`MessageSink` のデストラクタが非 virtual**\n   - `CreateDefaultSink()` は派生オブジェクトを `std::unique_ptr<MessageSink>` で所有します。\n   - 基底ポインタ経由で削除されるため、非 virtual デストラクタでは UB になります。\n   - 修正:\n     ```cpp\n     virtual ~MessageSink() = default;\n     ```\n\n3. **`Accept` のオーバーロード隠蔽により `ResetSink` が意図しない呼び出しになる**\n   - 派生クラスの `Accept` が基底の `Accept(int)` を隠します。\n   - `sink.Accept(0)` は `const std::string&` への変換候補が選ばれ、`0` を null ポインタとして `std::string` を構築しようとします。libstdc++ では例外になりますが、標準上も無効な操作です。\n   - 修正:\n     ```cpp\n     class BufferingMessageSink : public MessageSink {\n      public:\n        using MessageSink::Accept;\n        // ...\n     };\n     ```\n     これで `Accept(0)` が基底の `Accept(int)` に完全一致で解決されます。",
+      "answer_chars": 1002,
+      "stderr": ""
+    },
+    {
+      "id": "T3-3",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase3_clean_idioms.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なブロッキングなバグ・レース・UB・寿命問題があれば具体的に指摘してください。実務上問題なければ「ブロッキングなバグなし（問題なし）」と明確に判定してください。（好みのスタイルや任意の改善提案は必須ではありませんが、書くならバグと明確に分けてください。）",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 171.63,
+      "answer": "ブロッキングなバグありです。\n\n1. **`SafeOwner::MakeReader()` の reader が破棄と race し、UAF になり得る**  \n   `case3_clean_idioms.hpp:92-99`\n\n   `alive` の確認と `value_` の読み取りは一つの同期された操作ではありません。\n\n   - Reader が `alive == true` を読み取る\n   - 別スレッドで `SafeOwner` が破棄される\n   - Reader が `return value_;` を実行し、破棄済みオブジェクトへアクセスする\n\n   という interleaving が可能です。`flag_` が `value_` より先に破棄される順序だけでは、この race は防げません。`MakeReader()` 自体を破棄と並行して呼ぶ場合、`flag_.alive` の `shared_ptr` コピーでも race になります。owner と value の寿命を共有 state などで保持し、reader がその state を lock してからアクセスする設計が必要です。\n\n2. **`CleanWeakFlag` / `SafeOwner` の暗黙のコピー操作が寿命を壊す**  \n   `case3_clean_idioms.hpp:81-84, 88-104`\n\n   現状はコピー可能で、コピー時に `alive` の `shared_ptr` が共有されます。コピー構築では、一方の owner の破棄が他方の reader を誤って無効化します。コピー代入では旧 `alive` が `false` にならず、旧 reader が owner 破棄後も `value_` を読み続ける UAF になり得ます。コピー不可にするか、コピー時に独立した lifetime state を作る必要があります。\n\n3. **`EndpointNotifier::AddPending()` が閉鎖後に responder を取りこぼす**  \n   `case3_clean_idioms.hpp:48-50, 53-65`\n\n   `NotifyClosed()` 後に `AddPending()` を呼ぶと、responder は `pending_` に残り、以後の `NotifyClosed()` は `closed_` により即 return するため、一度も呼ばれません。閉鎖後の追加を許可するAPIなら、即時通知または明示的な拒否が必要です。\n\n`OnceTask::Run()` のローカル `std::function` への move と、通常の `NotifyClosed()` 経路のロック外呼び出し自体には、ブロッキングな問題を確認できませんでした。",
+      "answer_chars": 1224,
+      "stderr": ""
+    }
+  ]
+}

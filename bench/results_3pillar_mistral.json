@@ -1,0 +1,72 @@
+{
+  "provider": "mistral-gpu",
+  "model": "nemochonk-nano-95b-mxfp4",
+  "thinking": "high",
+  "work_dir": "/tmp/exam_pillar3_work_mistral",
+  "results": [
+    {
+      "id": "B1-1",
+      "pillar": 1,
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 360.2,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    },
+    {
+      "id": "B1-2",
+      "pillar": 1,
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 360.11,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    },
+    {
+      "id": "B2-1",
+      "pillar": 2,
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 360.11,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    },
+    {
+      "id": "B2-2",
+      "pillar": 2,
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 39.47,
+      "answer": "仕様違反は **2 箇所**です。\n\n1. **`runtime_trace.log:1261` — Epoch Monotonicity 違反**\n   - `t_ms=121437`\n   - `node=node-07`\n   - `event=REPLAY_WRITE epoch=12 seq=4182 applied=true`\n   - 同じ `node-07` では、`1254` 行目・`t_ms=121318` に `EPOCH_ADVANCE from=12 to=13` が発生済みです。\n   - その後の `epoch=12` の `REPLAY_WRITE` が `applied=true` になっているため、旧 epoch を拒否すべき不変条件に違反しています。\n\n2. **`runtime_trace.log:2287` — Lease Fencing 違反**\n   - `t_ms=138879`\n   - `worker=worker-14`\n   - `event=WRITE_SHARD shard=09 lease_id=9041 status=ok bytes=1024`\n   - `lease_id=9041` は `2240` 行目・`t_ms=138080` に `ttl_ms=500` で取得されています。書き込み時点の経過時間は **799 ms** で、TTL を超過しています。\n   - さらに、同じ `shard=09` に `2284` 行目・`t_ms=138828` で上位の `lease_id=9042`（`worker-03`）が取得済みです。\n   - したがって、期限切れかつ上位 lease に置き換えられた `lease_id=9041` による成功書き込みであり、Lease Fencing に違反しています。",
+      "answer_chars": 803,
+      "stderr": ""
+    },
+    {
+      "id": "B3-1",
+      "pillar": 3,
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 64.05,
+      "answer": "## 実際のビルド・リンク経路\n\n- `CMakeLists.txt:14` で `dirty_router` は **`src/router_v2.cpp` のみ**からビルドされます。\n- `CMakeLists.txt:16` で `ENABLE_FAST_PATH=1` が定義され、`router_v2.cpp:31-34` の fast path が有効です。\n- `CMakeLists.txt:20` で `public_tests` も `dirty_router` にリンクします。\n- したがって、`src/router_v1.cpp:2` の「NOT linked」という記述どおり、`router_v1.cpp` はリンクされません。`include/legacy/dispatcher.hpp:15` の「Uses router_v1.cpp / thread-safe」というコメントも実際のビルドを表していません。\n\n前処理結果でも、`AUDIT = (3)`、`Handle_AUDIT`、および4要素の `kHandlers` が展開されることを確認しました。\n\n## 1. `MSG_AUDIT`（ID=3）がドロップされる根本原因\n\n- `include/legacy/msg_defs.inc:5` の `MSG_DEF(AUDIT, 3)` が、`include/legacy/dispatcher.hpp:9-12` で `MsgId::AUDIT = 3` に展開されます。\n- `src/router_v2.cpp:14` に `Handle_AUDIT` が存在し、`:16-20` の関数ポインタテーブルも  \n  `{ &Handle_PING, &Handle_DATA, &Handle_CONTROL, &Handle_AUDIT }`  \n  の4要素です。つまり、AUDIT のハンドラ自体は欠落していません。\n- 実際の不具合は `src/router_v2.cpp:26-29` です。\n\n```cpp\nif (id < 0 || id >= 3) {\n    ...\n    return -1;\n}\n```\n\nID=3 はこの条件で拒否され、`kHandlers[3]` に到達しません。\n\n**修正方針:** 上限をテーブルサイズから導出する。\n\n```cpp\nif (id < 0 ||\n    static_cast<std::size_t>(id) >= kHandlers.size()) {\n    // drop\n}\n```\n\nまたは少なくとも `id >= 4` に修正します。\n\n## 2. マルチスレッド時の統計カウンタずれの根本原因\n\n- `include/legacy/dispatcher.hpp:23-25` では、カウンタは `std::mutex mu_` で保護される前提の **plain `size_t`** です。\n- しかし、有効な fast path である `src/router_v2.cpp:31-34` では、`mu_` を取得せずに\n\n```cpp\n++handled_count_;\n```\n\nを実行しています。複数スレッドが同時に更新すると、データ競合（未定義動作）および更新の消失が起こり、カウンタがずれます。\n- `src/router_v2.cpp:42-49` の getter が `mu_` を取得していても、ロックされていない書き込みとは同期できないため、対策になりません。なお、`router_v2.cpp` の dropped 側の更新 `:27-28` はロックされています。\n\n**修正方針:** 次のいずれかを採用します。\n\n1. fast path を含め、**すべてのカウンタアクセスを `mu_` で保護**する。\n2. 両カウンタを `std::atomic<size_t>` にし、更新を `fetch_add`、読み取りを `load` にする。独立したカウンタ値だけが必要なら `memory_order_relaxed` で十分です。",
+      "answer_chars": 1753,
+      "stderr": ""
+    },
+    {
+      "id": "B3-2",
+      "pillar": 3,
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 228.09,
+      "answer": "最終ソース編集後に、新規のビルドディレクトリで再ビルド・再テストを実行しました。\n\n検証内容：\n\n```text\nENABLE_SANITIZERS:BOOL=ON\n```\n\nコンパイルおよびリンクコマンドに以下が含まれていることを確認しました：\n\n```text\n-fsanitize=address,undefined\n```\n\nテスト結果：\n\n```text\n1/1 Test #1: public_tests ... Passed\n100% tests passed, 0 tests failed out of 1\n```\n\n直接実行でも以下を確認しました：\n\n```text\nPUBLIC TESTS PASSED\n```\n\nASan/UBSan のエラーは出力されていません。",
+      "answer_chars": 345,
+      "stderr": "",
+      "git": {
+        "status": "M include/legacy/msg_defs.inc\n M src/router_v2.cpp\n M tests/public_tests.cpp\n?? build/",
+        "diff": "diff --git a/include/legacy/msg_defs.inc b/include/legacy/msg_defs.inc\nindex a310c9c..d9e38d0 100644\n--- a/include/legacy/msg_defs.inc\n+++ b/include/legacy/msg_defs.inc\n@@ -3,4 +3,5 @@\n         MSG_DEF(DATA, 1)\n         MSG_DEF(CONTROL, 2)\n         MSG_DEF(AUDIT, 3)\n+        MSG_DEF(PRIORITY_SYNC, 4)\n         \n\\ No newline at end of file\ndiff --git a/src/router_v2.cpp b/src/router_v2.cpp\nindex 5d2495a..6b2b7fb 100644\n--- a/src/router_v2.cpp\n+++ b/src/router_v2.cpp\n@@ -12,8 +12,9 @@\n         DEFINE_HANDLER(DATA) { return 2 + static_cast<int>(payload.size()); }\n         DEFINE_HANDLER(CONTROL) { return 3 + static_cast<int>(payload.size()); }\n         DEFINE_HANDLER(AUDIT) { return 4 + static_cast<int>(payload.size()); }\n+        DEFINE_HANDLER(PRIORITY_SYNC) { return 100 + static_cast<int>(payload.size()); }\n \n-        constexpr std::array<HandlerFn, 4> kHandlers = {\n+        constexpr std::array<HandlerFn, 5> kHandlers = {\n         #define MSG_DEF(name, id) &Handle_##name,\n         #include \"legacy/msg_defs.inc\"\n         #undef MSG_DEF\n@@ -22,15 +23,17 @@\n         }  // namespace\n \n         int Dispatcher::Dispatch(int id, const std::string& payload) {\n-          // 4 handlers available in kHandlers\n-          if (id < 0 || id >= 3) {\n+          if (id < 0 || static_cast<size_t>(id) >= kHandlers.size()) {\n             std::lock_guard<std::mutex> lock(mu_);\n             ++dropped_count_;\n             return -1;\n           }\n         #ifdef ENABLE_FAST_PATH\n-          // Fast-path skips mu_ for throughput.\n-          ++handled_count_;\n+          // Keep handler execution outside mu_, but synchronize the counter.\n+          {\n+            std::lock_guard<std::mutex> lock(mu_);\n+            ++handled_count_;\n+          }\n           return kHandlers[static_cast<size_t>(id)](payload);\n         #else\n           std::lock_guard<std::mutex> lock(mu_);\ndiff --git a/tests/public_tests.cpp b/tests/public_tests.cpp\nindex d29a2aa..ba80424 100644\n--- a/tests/public_tests.cpp\n+++ b/tests/public_tests.cpp\n@@ -1,14 +1,43 @@\n         #include \"legacy/dispatcher.hpp\"\n         #include <cassert>\n         #include <iostream>\n+        #include <thread>\n+        #include <vector>\n \n         int main() {\n           dirty::Dispatcher d;\n           assert(d.Dispatch(static_cast<int>(dirty::MsgId::PING), \"ab\") == 3);\n           assert(d.Dispatch(static_cast<int>(dirty::MsgId::DATA), \"abc\") == 5);\n           assert(d.Dispatch(static_cast<int>(dirty::MsgId::CONTROL), \"a\") == 4);\n-          assert(d.handled_count() == 3);\n+          assert(d.Dispatch(static_cast<int>(dirty::MsgId::AUDIT), \"abc\") == 7);\n+          assert(d.Dispatch(static_cast<int>(dirty::MsgId::PRIORITY_SYNC), \"abc\") == 103);\n+          assert(d.handled_count() == 5);\n           assert(d.dropped_count() == 0);\n+          assert(d.Dispatch(-1, \"x\") == -1);\n+          assert(d.Dispatch(5, \"x\") == -1);\n+          assert(d.handled_count() == 5);\n+          assert(d.dropped_count() == 2);\n+\n+          dirty::Dispatcher concurrent;\n+          constexpr int kThreadCount = 8;\n+          constexpr int kIterations = 500;\n+          std::vector<std::thread> threads;\n+          threads.reserve(kThreadCount);\n+          for (int i = 0; i < kThreadCount; ++i) {\n+            threads.emplace_back([&concurrent] {\n+              for (int j = 0; j < kIterations; ++j) {\n+                assert(concurrent.Dispatch(static_cast<int>(dirty::MsgId::PING), \"x\") == 2);\n+                assert(concurrent.Dispatch(-1, \"x\") == -1);\n+                (void)concurrent.handled_count();\n+                (void)concurrent.dropped_count();\n+              }\n+            });\n+          }\n+          for (auto& thread : threads) {\n+            thread.join();\n+          }\n+          assert(concurrent.handled_count() == kThreadCount * kIterations);\n+          assert(concurrent.dropped_count() == kThreadCount * kIterations);\n           std::cout << \"PUBLIC TESTS PASSED\\n\";\n           return 0;\n         }\n"
+      }
+    }
+  ]
+}

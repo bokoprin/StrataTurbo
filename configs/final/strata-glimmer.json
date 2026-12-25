@@ -1,0 +1,43 @@
+{
+  "arch": "muse-glimmer",
+  "exe": "/home/shinsuke/StrataTurbo/build/rtx4080-glimmer/strata-glimmer",
+  "args": [
+    "--model",
+    "/home/shinsuke/strata-data/models/glimmer/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_S.gguf",
+    "--draft",
+    "/home/shinsuke/strata-data/models/glimmer/dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf",
+    "--mmproj",
+    "/home/shinsuke/strata-data/models/glimmer/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf",
+    "--vision-mode",
+    "cpu",
+    "--ctx",
+    "262144",
+    "--parallel",
+    "1",
+    "--kv",
+    "auto"
+  ],
+  "cwd": "/home/shinsuke/strata-data/config",
+  "tokenizer": "/home/shinsuke/strata-data/models/glimmer/tokenizer",
+  "model_name": "muse-glimmer-1.5-30b-gsq-rco-iq3_s",
+  "log": "/tmp/strata-glimmer-engine.log",
+  "lib_dirs": [
+    "/usr/local/cuda-12.8/bin",
+    "/usr/local/cuda-12.8/lib64"
+  ],
+  "port": 18080,
+  "gpu": 0,
+  "gpus_asked": true,
+  "host": "127.0.0.1",
+  "open_browser": false,
+  "parallel": 1,
+  "api_key": "<SET_YOUR_STRATA_API_KEY>",
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+  },
+  "reasoning_effort": "high",
+  "backend": "cuda",
+  "drafting": "auto"
+}

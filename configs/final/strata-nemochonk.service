@@ -1,7 +1,7 @@
 [Unit]
 Description=Strata Mistral 5 NemoChonk-Nano-95B API (BF16+MXFP4+MTP+Vision)
-Conflicts=strata-llm.service
-After=strata-llm.service
+Conflicts=strata-llm.service strata-glimmer.service
+After=strata-llm.service strata-glimmer.service
 
 [Service]
 Type=simple

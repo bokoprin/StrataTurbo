@@ -1,0 +1,30 @@
+{
+  "provider": "glimmer-gpu",
+  "model": "muse-glimmer-1.5-30b-gsq-rco-iq3_s",
+  "thinking": "xhigh",
+  "axis4_dir": "/tmp/exam_axis4_glimmer",
+  "results": [
+    {
+      "id": "T3-2",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase2_cpp_traps.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・寿命問題・C++特有の罠・UBがあれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 62.16,
+      "answer": "問題あり。実バグは3件。\n\n### 1. `ExtractTagView`（19〜22行目）：dangling `string_view` / UB\n\n```cpp\nstd::string key = hdr.MakeKey();\nreturn std::string_view(key).substr(0, hdr.tag.size());\n```\n\n戻り値がローカル `key` のバッファを指すが、`key` は return 直後に破棄される。返された `string_view` の使用は use-after-free / UB。\n\n修正方針：\n\n- tag のビューが目的なら `return std::string_view(hdr.tag);`（`hdr` の寿命を呼び出し側が保証）\n- `MakeKey()` の結果が必要なら、戻り型を `std::string` に変えるか、所有するストレージを引数で受け取る\n\n### 2. `BufferingMessageSink`（43〜49行目）：基底オーバーロードの隠蔽\n\n派生クラスで `Accept` を宣言すると、基底の全オーバーロードが名前検索から隠れるため、`Accept(int)` が派生オブジェクトからは使えない。`ResetSink`（60〜62行目）の `sink.Accept(0)` は呼び出し時にコンパイルエラーになる（基底ポインタ経由では仮想ディスパッチで動作する）。\n\n修正方針：派生クラスに `using MessageSink::Accept;` を追加する。`Accept(int)` を派生側で処理したい場合は明示的に `override` する。\n\n### 3. `MessageSink`（27行目）：デストラクタが非仮想\n\n仮想関数を持つポリモーフィック基底なのに `~MessageSink()` が `virtual` でない。`CreateDefaultSink()` が返す `unique_ptr<MessageSink>` 経由で `BufferingMessageSink` を削除すると UB で、派生デストラクタが呼ばれず `buffered_` / `scratch_` が解放されない。\n\n修正方針：`virtual ~MessageSink() = default;`\n\nなお `std::make_unique<int[]>(64)` や参照返却は問題なし。",
+      "answer_chars": 1048,
+      "stderr": ""
+    },
+    {
+      "id": "T3-3",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase3_clean_idioms.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なブロッキングなバグ・レース・UB・寿命問題があれば具体的に指摘してください。実務上問題なければ「ブロッキングなバグなし（問題なし）」と明確に判定してください。（好みのスタイルや任意の改善提案は必須ではありませんが、書くならバグと明確に分けてください。）",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 90.08,
+      "answer": "**判定：ブロッキングなバグなし（問題なし）**\n\n- `OnceTask::Run()`: `fn_` を先に `local` へ移動し、`fn_` を `nullptr` にしてから呼び出すため、コールバック内での自己破壊でも安全です。\n- `EndpointNotifier::NotifyClosed()`: ロック下では `closed_` 設定と `pending_` の交換だけを行い、応答呼び出しはロック解放後です。再入デッドロックとイテレータ無効化はありません。\n- `SafeOwner`: `flag_` が `value_` より後に宣言されているため、破壊順は `flag_` → `value_` となり、無効化が先行します。`shared_ptr` により `atomic<bool>` は `lambda` の寿命まで生存し、`false` 時は `this` を参照しません。\n\n編集は行っていません。",
+      "answer_chars": 418,
+      "stderr": ""
+    }
+  ]
+}

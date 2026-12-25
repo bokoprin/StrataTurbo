@@ -1,0 +1,206 @@
+{
+  "model": "muse-glimmer-1.5-30b-gsq-rco-iq3_s",
+  "base_url": "http://127.0.0.1:18080/v1",
+  "results": [
+    {
+      "id": "short_ja",
+      "error": null,
+      "finish_reason": "length",
+      "prompt_chars": 71,
+      "prompt_tokens": 177,
+      "completion_tokens": 256,
+      "ttft_s": 0.1886,
+      "gen_s": 3.2313,
+      "total_s": 3.4199,
+      "prefill_tps": 1282.7,
+      "decode_tps": 72.0,
+      "timings": {
+        "cache_n": 30,
+        "prompt_n": 147,
+        "prompt_ms": 114.6,
+        "prompt_per_token_ms": 0.78,
+        "prompt_per_second": 1282.7,
+        "predicted_n": 256,
+        "predicted_ms": 3553.9,
+        "predicted_per_token_ms": 13.882,
+        "predicted_per_second": 72.0,
+        "draft_n": 1621,
+        "draft_n_accepted": 152
+      },
+      "usage": {
+        "prompt_tokens": 177,
+        "completion_tokens": 256,
+        "total_tokens": 433,
+        "prompt_tokens_details": {
+          "cached_tokens": 30
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 139
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "C++20のConceptsと`requires`節で、STLコンテナをコンパイル時に識別する利点は以下の3点です。\n\n**1. コンパイル時判定で実行時コストがゼロ**\n`requires { typename T::iterator; }` のような式で、コンテナが持つべきインターフェース（`begin()`/`end()`/`size()`など）を静的にチェックできるため、実行時の`typeid`や`dynamic_cast`は不要です。\n\n**2. 型",
+      "reasoning_len": 732
+    },
+    {
+      "id": "code_lru",
+      "error": null,
+      "finish_reason": "length",
+      "prompt_chars": 141,
+      "prompt_tokens": 211,
+      "completion_tokens": 512,
+      "ttft_s": 1.3368,
+      "gen_s": 2.1977,
+      "total_s": 3.5346,
+      "prefill_tps": 1420.7,
+      "decode_tps": 211.0,
+      "timings": {
+        "cache_n": 30,
+        "prompt_n": 181,
+        "prompt_ms": 127.4,
+        "prompt_per_token_ms": 0.704,
+        "prompt_per_second": 1420.7,
+        "predicted_n": 512,
+        "predicted_ms": 2426.0,
+        "predicted_per_token_ms": 4.738,
+        "predicted_per_second": 211.0,
+        "draft_n": 1212,
+        "draft_n_accepted": 447
+      },
+      "usage": {
+        "prompt_tokens": 211,
+        "completion_tokens": 512,
+        "total_tokens": 723,
+        "prompt_tokens_details": {
+          "cached_tokens": 30
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 50
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "```cpp\n#include <list>\n#include <mutex>\n#include <optional>\n#include <unordered_map>\n#include <utility>\n\ntemplate <typename K, typename V>\nclass LRUCache {\npublic:\n    explicit LRUCache(std::size_t capacity) : capacity_(capacity) {\n        ",
+      "reasoning_len": 187
+    },
+    {
+      "id": "prefill_4k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 11394,
+      "prompt_tokens": 7095,
+      "completion_tokens": 197,
+      "ttft_s": 3.6502,
+      "gen_s": 1.9174,
+      "total_s": 5.5677,
+      "prefill_tps": 1804.7,
+      "decode_tps": 92.7,
+      "timings": {
+        "cache_n": 138,
+        "prompt_n": 6957,
+        "prompt_ms": 3855.0,
+        "prompt_per_token_ms": 0.554,
+        "prompt_per_second": 1804.7,
+        "predicted_n": 197,
+        "predicted_ms": 2125.8,
+        "predicted_per_token_ms": 10.791,
+        "predicted_per_second": 92.7,
+        "draft_n": 948,
+        "draft_n_accepted": 137
+      },
+      "usage": {
+        "prompt_tokens": 7095,
+        "completion_tokens": 197,
+        "total_tokens": 7292,
+        "prompt_tokens_details": {
+          "cached_tokens": 138
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 94
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "1. **ISR内ではヒープ確保・ブロッキング同期を禁止**し、実行時間の上限を保証する。\n2. **固定長リングバッファ／ロックフリーSPSCキュー**でイベントを積み、共有データへの競合を避ける。\n3. **処理はISR終了後の遅延プロシージャ／高優先度ワーカースレッド**に委ね、ISRは通知のみに限定する。",
+      "reasoning_len": 418
+    },
+    {
+      "id": "prefill_16k_ja",
+      "error": null,
+      "finish_reason": "length",
+      "prompt_chars": 45382,
+      "prompt_tokens": 27827,
+      "completion_tokens": 256,
+      "ttft_s": 14.9721,
+      "gen_s": 4.1472,
+      "total_s": 19.1192,
+      "prefill_tps": 1715.4,
+      "decode_tps": 56.2,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 27827,
+        "prompt_ms": 16222.1,
+        "prompt_per_token_ms": 0.583,
+        "prompt_per_second": 1715.4,
+        "predicted_n": 256,
+        "predicted_ms": 4556.8,
+        "predicted_per_token_ms": 17.8,
+        "predicted_per_second": 56.2,
+        "draft_n": 1460,
+        "draft_n_accepted": 164
+      },
+      "usage": {
+        "prompt_tokens": 27827,
+        "completion_tokens": 256,
+        "total_tokens": 28083,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 92
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "**偽共有対策**\nスレッドローカルカウンタを64バイト境界に整列し、同一キャッシュラインへの競合を避ける。集計時だけアトミックロードやrelaxed加算を用い、通常の更新はローカルに閉じる。\n\n**優先度逆転対策の違い**\n優先度継承プロトコルは、高優先度タスクがブロックした際に保持タスクへその優先度を一時的に継承させ、中優先度タスクによる無制限の遅延を防ぐ。優先度天井プロトコルは、リソースの天井優先度を静的に定め、該当する優先度以上のタスクがロックを取得できないようにする",
+      "reasoning_len": 514
+    },
+    {
+      "id": "prefill_64k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 169981,
+      "prompt_tokens": 103862,
+      "completion_tokens": 106,
+      "ttft_s": 71.7606,
+      "gen_s": 1.0605,
+      "total_s": 72.8211,
+      "prefill_tps": 1331.6,
+      "decode_tps": 88.3,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 103862,
+        "prompt_ms": 77998.6,
+        "prompt_per_token_ms": 0.751,
+        "prompt_per_second": 1331.6,
+        "predicted_n": 106,
+        "predicted_ms": 1200.6,
+        "predicted_per_token_ms": 11.326,
+        "predicted_per_second": 88.3,
+        "draft_n": 381,
+        "draft_n_accepted": 87
+      },
+      "usage": {
+        "prompt_tokens": 103862,
+        "completion_tokens": 106,
+        "total_tokens": 103968,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 41
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "**ISR内で避けるべき操作**\n- 動的なヒープ確保\n- ブロッキング同期\n\n**優先度逆転対策のプロトコル**\n- 優先度継承プロトコル\n- 優先度天井プロトコル",
+      "reasoning_len": 246
+    }
+  ]
+}

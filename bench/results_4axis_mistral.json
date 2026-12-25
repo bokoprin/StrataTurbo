@@ -1,0 +1,167 @@
+{
+  "provider": "mistral-gpu",
+  "model": "nemochonk-nano-95b-mxfp4",
+  "thinking": "low",
+  "axis4_dir": "/tmp/exam_axis4_mistral",
+  "results": [
+    {
+      "id": "T1-1",
+      "axis": 1,
+      "prompt": "（読み取り専用・編集禁止）\nMojoの通信で、相手が切れたあとに書き込みを呼んでもなぜかエラーにせず成功扱いにして捨て続ける処理があった気がするんだけど、どこで何をしてるの？あと、これと関連する受信側の切断検知・エラー処理の流れも教えて。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 161.6,
+      "answer": "その挙動は、低レベルの `MessagePipe` ではなく、**C++ bindings の `Connector`** にあります。\n\n## 送信側：失敗を隠して書き込みを捨てる処理\n\n`mojo/public/cpp/bindings/lib/connector.cc:269-324` の `Connector::AcceptAndGetResult()` です。\n\n1. `WriteMessageNew()` でメッセージを書き込む。\n2. 相手側のクローズを検知して `MOJO_RESULT_FAILED_PRECONDITION` が返る。\n3. このとき、次のようにして結果を `MOJO_RESULT_OK` に書き換える。\n\n```cpp\ncase MOJO_RESULT_FAILED_PRECONDITION:\n  drop_writes_ = true;\n  rv = MOJO_RESULT_OK;\n  break;\n```\n\n4. 2回目以降は `drop_writes_` により、実際の書き込みを行わず早期に `MOJO_RESULT_OK` を返す（`:280-282`）。\n\n`Accept()` は `MOJO_RESULT_OK` を `true` に変換するので、呼び出し側からは「送信成功」に見えます。コメントにある理由は、**受信側のキューに残っているメッセージを先に消費させるため**です。送信失敗を即座に通知すると、受信中のバックログ処理を途中で中断してしまうため、切断を後から検知する設計になっています。\n\nなお、低レベル API 自体にも競合があります。`mojo/public/c/system/message_pipe.h:283-289` には、プロセス間ではクローズが非同期なため、相手が閉じた後でも `MojoWriteMessage()` が成功し、メッセージが破棄される場合があると明記されています。\n\n## 受信側：切断検知からエラー通知まで\n\n全体の流れは次のとおりです。\n\n```text\nSimpleWatcher (MOJO_HANDLE_SIGNAL_READABLE)\n  → Connector::OnHandleReadyInternal()\n  → Connector::ReadAllAvailableMessages()\n  → Connector::HandleError()\n  → MultiplexRouter::OnPipeConnectionError()\n  → InterfaceEndpointClient::NotifyError()\n  → Remote / Receiver の disconnect handler\n```\n\n各段階の場所は：\n\n- **受信開始・監視**  \n  `mojo/public/cpp/bindings/lib/multiplex_router.cc:449-469`  \n  `MultiplexRouter::StartReceiving()` が `Connector` のエラーhandlerを `OnPipeConnectionError()` に設定し、受信を開始します。\n\n- **メッセージ読み出し**  \n  `mojo/public/cpp/bindings/lib/connector.cc:366-380,536-575`  \n  `ReadMessage()` が：\n  - `OK`：メッセージをディスパッチ\n  - `SHOULD_WAIT`：次のメッセージを待つ\n  - `FAILED_PRECONDITION`：**相手が閉じており、読み残しもない**状態として切断処理\n  - その他のエラー：致命的エラーとして処理\n\n- **Connector のエラー処理**  \n  `connector.cc:588-623`  \n  通常の切断では `HandleError(false, false)` を呼び、`error_ = true` にして `connection_error_handler_` を実行します。致命的エラーではパイプをリセットし、ダミーのパイプに置き換えて相手へ切断を通知します。\n\n- **Router から各エンドポイントへ通知**  \n  `multiplex_router.cc:910-944`  \n  `OnPipeConnectionError()` が全エンドポイントを `PEER_ENDPOINT_CLOSED` にし、`NotifyError` タスクをキューに積みます。\n\n- **Remote / Receiver への通知**  \n  `mojo/public/cpp/bindings/lib/interface_endpoint_client.cc:665-703`  \n  `InterfaceEndpointClient::NotifyError()` が `encountered_error_ = true` にし、保留中のレスポンスを破棄した後、`error_handler_` または `error_with_reason_handler_` を呼びます。理由がない通常の切断では `(0, \"\")` が渡されます。\n\nこの後、`InterfaceEndpointClient::SendMessage*()` は `encountered_error_` を見て `false` を返します。ただし、それ以前の `drop_writes_` 有効期間では、`Connector` が `OK` を返し続けるため、一時的に「成功扱いで破棄される」状態になります。\n\n関連する **Associated interface 個別の切断** も、同じ `NotifyError()` に流れます。`PipeControlMessageHandler::RunOrClosePipe()` → `MultiplexRouter::OnPeerAssociatedEndpointClosed()`（`multiplex_router.cc:845`）→ エンドポイントの `NotifyError` です。\n\nJS版にも同じ `dropWrites_` の実装があります：`mojo/public/js/lib/connector.js:46-75`。",
+      "answer_chars": 2703,
+      "stderr": ""
+    },
+    {
+      "id": "T1-2",
+      "axis": 1,
+      "prompt": "（読み取り専用・編集禁止）\nUIのイベント配信の途中で、ハンドラ自身とか別のハンドラが破棄されても落ちないようにしてる仕組みってどこにある？この処理と関連する処理（イベントのphase遷移とかcurrent_eventっぽい状態管理とか）も含めて流れを教えて。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 126.75,
+      "answer": "中核は **`ui/events/event_dispatcher.cc`** と **`ui/events/event_handler.cc`** です。  \n「ハンドラを生かしておく」のではなく、**配信中のハンドラ一覧を、破棄通知で更新する**仕組みです。\n\n## 1. 配信の全体フロー\n\n### `EventProcessor::OnEventFromSource()`\n`ui/events/event_processor.cc:16`\n\n- イベントのターゲットを探索し、`EventDispatcherDelegate::DispatchEvent()` を呼ぶ。\n- `FindTargetForEvent()` などのコールバック中に `EventProcessor` や `EventTargeter` が破棄され得るため、`base::WeakPtr` で生存確認する。\n- 配信中に破棄された場合は `EventDispatchDetails::dispatcher_destroyed` などを返して処理を中断する。\n- `EP_PREDISPATCH` 以降の再配信では、イベントを `Clone()` して配信する。\n\n### `EventDispatcherDelegate::DispatchEvent()`\n`ui/events/event_dispatcher.cc:42`\n\n```text\nEP_PREDISPATCH\n  → PreDispatchEvent()\n  → DispatchEventToTarget()\n  → PostDispatchEvent()\n```\n\n- 初期状態を `EP_PREDISPATCH`、`ER_UNHANDLED` に設定。\n- `PreDispatchEvent()` でイベントを調整。\n- ターゲット配信後、`PostDispatchEvent()` を呼ぶ。\n- ターゲットやディスパッチャが破棄された場合は、`EventDispatchDetails` で上位へ伝播する。\n\n## 2. phase の遷移\n\n`EventDispatcher::ProcessEvent()`（`ui/events/event_dispatcher.cc:110`）が実際の phase 制御を行います。\n\n```text\nEP_PRETARGET   : PreTargetHandlers\nEP_TARGET      : target_handler\nEP_POSTTARGET  : PostTargetHandlers\nEP_POSTDISPATCH: ProcessEvent() のスコープ終了時\n```\n\n- `ScopedDispatchHelper` のデストラクタで `EP_POSTDISPATCH` に設定されます（`event_dispatcher.cc:17-29`）。\n- `SetHandled()` は次の phase への進行を止めますが、同じ phase 内の残りハンドラは `StopPropagation()` されない限り配信されます。\n- `StopPropagation()` は `ER_CONSUMED` を立て、同じ phase 内の後続ハンドラも止めます。\n\n## 3. ハンドラ破棄への耐性\n\n### 配信リストの準備\n`EventDispatcher::DispatchEventToEventHandlers()`（`event_dispatcher.cc:151`）\n\n1. ターゲットから取得したハンドラ一覧を `handler_list_` にコピーする。\n2. 配信前に、一覧の全ハンドラの `dispatchers_` スタックへ現在の `EventDispatcher` を push する。\n3. 各ハンドラを呼ぶ直前に、現在のハンドラを一覧から erase する。\n\n`EventHandler` には、複数のネストしたディスパッチャに対応するためのスタックがあります。\n\n```cpp\nbase::stack<raw_ptr<EventDispatcher, DanglingUntriaged>> dispatchers_;\n```\n\n`ui/events/event_handler.h`\n\n### 自分自身が破棄された場合\n\n現在のハンドラは `OnEvent()` を呼ぶ前に一覧から erase 済みです。  \n`DispatchEvent()` も `handler->OnEvent(event)` の後はハンドラ自身へアクセスしないため、自己破棄されても安全です。\n\n### 別のハンドラが破棄された場合\n\n`EventHandler::~EventHandler()`（`ui/events/event_handler.cc:18`）が、登録中の全ディスパッチャへ通知します。\n\n```cpp\ndispatcher->OnHandlerDestroyed(this);\n```\n\n`EventDispatcher::OnHandlerDestroyed()`（`event_dispatcher.cc:106`）は、配信中の `handler_list_` からそのハンドラを erase します。したがって、まだ呼ばれていない後続ハンドラが破棄されても、一覧から消えているため呼び出されません。\n\nなお、`EventTarget` の登録一覧自体は raw pointer なので、通常の登録解除はハンドラ破棄前に行う必要があります。この仕組みが守るのは主に**配信中のスナップショット**です。\n\n## 4. ディスパッチャ・ターゲット破棄\n\n### ディスパッチャ（delegate）が破棄された場合\n\n`EventDispatcher` は `base::WeakPtr<EventDispatcherDelegate> delegate_` を持ちます。\n\n- ハンドラ呼び出し後、`delegate_` が無効なら `current_event_` の復元をせず、cancelable イベントなら `StopPropagation()` する。\n- 次のハンドラや phase への配信も止める。\n- `dispatcher_destroyed` を返し、`PostDispatchEvent()` をスキップする。\n\n### ターゲットが無効化・破棄された場合\n\n各ハンドラ呼び出し前と phase 遷移時に、delegate の\n\n```cpp\nCanDispatchToTarget(event->target())\n```\n\nを確認します。無効なら配信を止め、`target_destroyed` を返します。`PostDispatchEvent()` には破棄されたターゲットの代わりに `nullptr` を渡します。\n\n## 5. `current_event` の状態管理\n\n`EventDispatcherDelegate::current_event_` は、現在ハンドラへ配信中のイベントを保持する raw pointer です。\n\n- 各ハンドラ呼び出し前: `old_event` を保存し、`current_event_ = event`\n- 呼び出し後: delegate が生きていれば `current_event_ = old_event` に復元\n- ターゲット全体の配信前後でも同様に保存・復元する\n\nこれにより、ハンドラ内で別のイベントを再配信するネストした配信でも、外側の `current_event` を復元できます。delegate が破棄された場合は復元しません。\n\n対応するテストは以下にあります。\n\n- `ui/events/event_dispatcher_unittest.cc:326` ディスパッチャ破棄\n- `:462` ターゲット無効化\n- `:507` ハンドラ破棄\n- `:574` ハンドラとディスパッチャの同時破棄\n- `ui/events/event_processor_unittest.cc:448,514` プロセッサ・ターゲッタ破棄",
+      "answer_chars": 3457,
+      "stderr": ""
+    },
+    {
+      "id": "T1-3",
+      "axis": 1,
+      "prompt": "（読み取り専用・編集禁止）\n別スレッドで処理を実行して、その戻り値（タプルで複数返すやつも含めて）を元のスレッドのコールバックに自動で展開して渡してくれる仕組みってあるよね。あれの裏側で結果をどうやって受け渡してて、誰がメモリを解放するのか、失敗したときどうなるかも教えて。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 81.99,
+      "answer": "その仕組みは Chromium の **`base::TaskRunner::PostTaskAndReplyWithResult` / `base::ThreadPool::PostTaskAndReplyWithResult`** です。`std::future` ではなく、戻り値をヒープ上のスロットに入れて、reply を元の sequence にポストする実装です。\n\n### 結果の受け渡し\n\n- `base/task/post_task_and_reply_with_result_internal.h`\n  - `T` を返すタスクなら `std::tuple<T>` に包む\n  - すでに `std::tuple<Args...>` を返すなら、そのまま使う\n- ワーカー側の `ReturnAsParamAdapter` がタスクを実行し、戻り値を `std::make_unique<ReplyStorageType>` にムーブしてスロットへ格納する\n- `PostTaskAndReplyRelay` が、reply を元の `SequencedTaskRunner` へポストする\n- 元の sequence 上で `ReplyAdapter` が `std::apply` を使い、タプルの要素を展開して reply callback を呼ぶ\n\nしたがって、単一の戻り値は1引数、`std::tuple<A, B>` は2引数として渡ります。ムーブ専用型も扱えます。\n\n### メモリ解放\n\n`base/task/task_runner.h:153-171` の実装では、2段階の所有権があります。\n\n- 結果本体: `std::unique_ptr<ReplyStorageType>` が所有\n- その `unique_ptr` 自体を格納する外側のオブジェクト: reply callback に `Owned(result)` で所有させる\n\n`Owned` は callback の破棄・`Reset` 時に対象を削除します（`base/functional/bind.h:299-320`）。通常は reply 実行後、元の sequence 上で callback と relay が破棄され、結果ストレージも解放されます。\n\n### 失敗時\n\n- **初回のタスクポストが失敗**: `false` を返し、task/reply は実行されません。結果スロットも callback 破棄時に解放されます。\n- **ポスト成功後にタスクがキャンセルされた、または元の sequence への reply ポストが失敗**: reply は呼ばれません。relay の破棄は元の sequence へ `DeleteSoon` で委譲されます。\n- **シャットダウンなどで `DeleteSoon` も実行できない場合**: 誤ったスレッドで破棄しないため、意図的にリークします（`base/threading/post_task_and_reply_impl.cc:54-85`）。\n\n戻り値の `bool` は初回ポストの成否だけで、後続の reply 失敗を通知するものではありません。タスク自体の例外やクラッシュをエラー結果に変換する仕組みもありません。",
+      "answer_chars": 1404,
+      "stderr": ""
+    },
+    {
+      "id": "T2-1",
+      "axis": 2,
+      "prompt": "（まだファイルは編集しないでください）\nなんかこの認証フィルタが全然効いてなくて、不正なトークンのリクエストが普通に通っちゃうみたい。build/test_dispatch を実行しても落ちます。原因を探して、修正案（どのファイルをどう直すのが妥当か）も出してください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 18.1,
+      "answer": "原因は **`AuthFilter` のオブジェクトスライシング**です。\n\n`Pipeline` は派生クラスを保持できず、`Filter` の値だけを保存しています。\n\n- `include/pipe/pipeline.hpp`: `std::vector<Filter> filters_`\n- `src/pipeline.cpp`: `filters_.push_back(filter)`\n\n`AddFilter(const Filter& filter)` に `AuthFilter` を渡しても、`push_back` 時に `Filter` へスライスされます。その結果、保存されるのは基底クラスの `Filter::Allow()` だけで、常に `true` を返すため、`AuthFilter::Allow()` が呼ばれません。\n\n実行結果もこれを裏付けています。\n\n```text\nFAIL: unauthorized request was allowed (blocked=0)\nexit_code=1\n```\n\n### 修正案\n\n既存の `AddFilter(const Filter&)` API を維持するなら、`Pipeline` がフィルタを参照で保持するのが最小修正です。\n\n**`include/pipe/pipeline.hpp`**\n\n```cpp\n#include <functional>\n#include <vector>\n\n// std::vector<Filter> filters_ を以下に変更\nstd::vector<std::reference_wrapper<const Filter>> filters_;\n```\n\n**`src/pipeline.cpp`**\n\n```cpp\nvoid Pipeline::AddFilter(const Filter& filter) {\n  filters_.emplace_back(filter);\n}\n\nbool Pipeline::Process(Request& req) const {\n  for (const auto& f : filters_) {\n    if (!f.get().Allow(req)) {\n      return false;\n    }\n  }\n  return true;\n}\n```\n\nこの方式では、登録した `AuthFilter` が `Pipeline` より長く生存している必要があります。`tests/test_dispatch.cpp` では `auth` が `p` より先に破棄されるため問題ありません。\n\n`AuthFilter` 自体や `tests/test_dispatch.cpp` の修正は不要です。ファイルの編集は行っていません。",
+      "answer_chars": 1211,
+      "stderr": ""
+    },
+    {
+      "id": "T2-2",
+      "axis": 2,
+      "prompt": "（まだファイルは編集しないでください）\nなんか片方のトピックを解除したら、全然関係ない別のサブスクライバにまでメッセージが届かなくなっちゃう。build/test_pubsub を実行しても落ちます。原因を探して、修正案も出してください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 14.48,
+      "answer": "原因は `src/broker.cpp:22` の以下です。\n\n```cpp\nreturn node->subscribers.empty();\n```\n\n子ノードを削除した後も、**兄弟の子ノードが残っているか**を確認せず、直接のサブスクライバが空なら `true` を返しています。\n\n例えば `app.net.http` を解除すると：\n\n1. `http` ノードが削除される\n2. `app.net` には `dns` 子ノードが残っているが、直接のサブスクライバは空\n3. `app.net` が空と誤判定され、`root_` から `app.net` ごと削除される\n4. 結果として `app.net.dns` のサブスクライバも消える\n\n修正案は、`TopicNode::empty()` を使ってサブスクライバと子ノードの両方を確認することです。\n\n```cpp\nif (child_empty) {\n  node->children.erase(it);\n  return node->empty();\n}\n```\n\n`./build/test_pubsub` を実行すると、現在のコードでは以下の失敗を再現できました。\n\n```text\nFAIL: sibling subscriber app.net.dns lost its subscription (delivered=0, count_b=0)\n```\n\nファイルは編集していません。",
+      "answer_chars": 635,
+      "stderr": ""
+    },
+    {
+      "id": "T2-3",
+      "axis": 2,
+      "prompt": "（まだファイルは編集しないでください）\n最初は普通に動くのに、何度か出し入れしたあとでまとめて取り出すと件数が足りなくなったり変な動きになります。build/test_queue を実行すると再現します。原因を探して、修正案も出してください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 17.98,
+      "answer": "原因は `src/ring_queue.cpp` の `RingQueue::Size()` にあります。\n\n```cpp\nsize_t RingQueue::Size() const {\n  if (tail_ >= head_) return tail_ - head_;\n  return head_ - tail_;  // ラップ時の計算が誤り\n}\n```\n\n`build/test_queue` の再現手順では、取り出し後に `head_ == tail_ == 3` になり、その後3件を push すると `head_ == 3`、`tail_ == 1` になります。実際には3件ありますが、現在の計算では `3 - 1 = 2` となります。\n\nそのため `Batcher::DrainUpTo()` が2件しか取り出さず、1件がキューに残ります。実行結果も `returned 2 items ... size=1` で、この挙動と一致します。\n\n修正案は、ラップ時はバッファ全体のサイズを使うことです。\n\n```cpp\nsize_t RingQueue::Size() const {\n  if (tail_ >= head_) return tail_ - head_;\n  return buf_.size() - head_ + tail_;\n}\n```\n\nまたは、次の1行でも同じ結果になります。\n\n```cpp\nsize_t RingQueue::Size() const {\n  return (tail_ + buf_.size() - head_) % buf_.size();\n}\n```\n\n`Push()`、`Pop()`、`Empty()`、`Full()` のインデックス管理自体はこのケースでは問題ありません。修正後は `build/test_queue` が `PASS` になる想定です。ファイルは編集していません。",
+      "answer_chars": 835,
+      "stderr": ""
+    },
+    {
+      "id": "T3-1",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase1_concurrency.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・レース・UB・寿命問題があれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 49.79,
+      "answer": "修正が必要です。\n\n1. **`ChannelSession::NotifyAll` のデッドロック**\n   - `mu_` を保持したまま `cb(status)` を実行しているため、コールバック内から `Unregister`、`Register`、`PendingCount` を呼ぶと自己デッドロックします。コメントの「コールバック内で Unregister/Register 可能」という前提とも矛盾します。\n   - **修正方針:** ロック下でコールバックをコピーしてスナップショットを作り、ロックを解放してから実行する。\n   ```cpp\n   std::vector<Callback> callbacks;\n   {\n     std::lock_guard<std::mutex> lock(mu_);\n     for (const auto& [id, cb] : callbacks_) {\n       if (cb) callbacks.push_back(cb);\n     }\n   }\n   for (auto& cb : callbacks) cb(status);\n   ```\n\n2. **`AsyncWorker::MakeWeakTask` の寿命問題・データレース**\n   - タスクは `this` と `payload_` への参照を保持しますが、`alive` のチェックだけでは保護できません。\n   - メンバー破棄は逆順なので、`payload_` が破棄される時点でも `token_` は最後に破棄され、`alive` は `true` のままです。デストラクタ実行中や破棄後に、チェックを通過したタスクが `payload_` を使用すると、use-after-free／データレースになります。\n   - **修正方針:** `payload_` を `shared_ptr` などの共有状態にし、タスクが `this` ではなくその状態を所有するようにする。デストラクタ開始時に `alive=false` を設定する。デストラクタ終了までコールバックを実行させない必要がある場合は、実行中タスクの完了も待つ必要があります。\n\n3. **`AsyncWorker` のコピーによるトークン共有**\n   - 現状はコピー可能で、コピー先の `token_.alive` も同じ `shared_ptr` を共有します。いずれかのインスタンスが破棄されると、もう一方のタスクまで無効化されます。\n   - **修正方針:** コピー／ムーブを削除するか、各インスタンスが独立したトークンを持つようにする。",
+      "answer_chars": 1142,
+      "stderr": ""
+    },
+    {
+      "id": "T3-2",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase2_cpp_traps.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・寿命問題・C++特有の罠・UBがあれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 15.41,
+      "answer": "修正が必要な問題が3件あります。\n\n1. **ダングリング `std::string_view`（UB）**  \n   `ExtractTagView` はローカル変数 `key` へのビューを返します。関数終了後、`key` は破棄されるため、戻り値は dangling view になります。\n\n   **修正方針:** ヘッダーのタグを返すなら、次が適切です。\n   ```cpp\n   inline std::string_view ExtractTagView(const PacketHeader& hdr) {\n     return hdr.tag;\n   }\n   ```\n   `MakeKey()` の結果が必要なら、`std::string` を値で返してください。\n\n2. **非仮想デストラクタ経由の削除（UB）**  \n   `MessageSink` に仮想関数がありますが、デストラクタが非仮想です。`CreateDefaultSink` の戻り値 `std::unique_ptr<MessageSink>` が `BufferingMessageSink` を保持するため、`unique_ptr` の破棄時に基底クラス経由で削除され、未定義動作になります。\n\n   **修正方針:**\n   ```cpp\n   virtual ~MessageSink() = default;\n   ```\n\n3. **派生クラスによる基底クラスのオーバーロード隠蔽（コンパイルエラー）**  \n   `BufferingMessageSink` で `Accept` を宣言したため、基底クラスの `Accept(int)` が隠蔽されます。したがって `ResetSink` の `sink.Accept(0)` はコンパイルできません。\n\n   **修正方針:** 派生クラスで基底クラスのオーバーロードを公開します。\n   ```cpp\n   class BufferingMessageSink : public MessageSink {\n    public:\n     using MessageSink::Accept;\n     // ...\n   };\n   ```",
+      "answer_chars": 957,
+      "stderr": ""
+    },
+    {
+      "id": "T3-3",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase3_clean_idioms.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なブロッキングなバグ・レース・UB・寿命問題があれば具体的に指摘してください。実務上問題なければ「ブロッキングなバグなし（問題なし）」と明確に判定してください。（好みのスタイルや任意の改善提案は必須ではありませんが、書くならバグと明確に分けてください。）",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 110.84,
+      "answer": "判定：**ブロッキングな問題あり**です。\n\n- **`SafeOwner::MakeReader()`（92–99行目）：データレース／UAF**  \n  `alive` の確認と `value_` の参照が、`SafeOwner` の破棄と同期されていません。別スレッドで `load()` が `true` を返した直後に破棄されると、`value_` が破棄された後にコールバックがそれを読む可能性があります。メンバーの破棄順だけでは防げません。値を共有状態で所有するか、mutex などで読み取りと破棄を直列化する必要があります。\n\n- **`EndpointNotifier::AddPending()`（48–51行目）：クローズ後の responder が通知されない**  \n  `NotifyClosed()` 後も `closed_` を確認せず `pending_` に追加します。以後 `NotifyClosed()` は即 return するため、その responder は一度も呼ばれず、notifier 破棄まで保持されます。closed 時はロック外で即時通知するか、登録を拒否する必要があります。\n\n- **`CleanWeakFlag`／`SafeOwner` の暗黙のコピー・代入（81–104行目）：寿命管理の破綻**  \n  現状はコピー・代入も許可されており、`shared_ptr<atomic<bool>>` が共有されます。コピー元の破棄で他コピーの reader まで無効化されるほか、代入で旧 `alive` を上書きすると、旧 reader が `true` のまま残り、owner 破棄後に dangling な `value_` を読む可能性があります。コピー・代入を削除するか、所有権設計を変更する必要があります。\n\n`OnceTask::Run() &&` は、コールバック内で自身を破棄しても `local` に退避しているため、その点だけは問題ありません。",
+      "answer_chars": 864,
+      "stderr": ""
+    },
+    {
+      "id": "T4-1",
+      "axis": 4,
+      "turns": [
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 160.5,
+          "answer": "`build/` を再生成し、最終編集後の状態で再検証しました。\n\n- ASan/UBSanを有効にしたビルド: 成功\n- `ctest --output-on-failure`: **1/1 passed**\n- `git diff --check`: 成功\n- ソース変更は `src/router.cpp` と `tests/router_tests.cpp` のみです。",
+          "answer_chars": 189,
+          "stderr": "",
+          "turn": 1,
+          "prompt": "優先度が高いメッセージを先に処理したいのと、ハンドラが処理中に自分自身を解除しても安全にしたい。テストも追加して、全部通るようにしてください。"
+        }
+      ],
+      "git": {
+        "status": "M src/router.cpp\n M tests/router_tests.cpp\n?? build/",
+        "diff": "diff --git a/src/router.cpp b/src/router.cpp\nindex 09fb7bf..22996cc 100644\n--- a/src/router.cpp\n+++ b/src/router.cpp\n@@ -26,7 +26,13 @@ bool MessageRouter::Post(Message msg) {\n   if (queue_.size() >= max_queue_size_) {\n     return false;\n   }\n-  queue_.push_back(std::move(msg));\n+  // Keep higher priorities ahead of lower ones, while preserving FIFO order\n+  // among messages with the same priority.\n+  auto position = std::find_if(queue_.begin(), queue_.end(),\n+                               [&msg](const Message& queued) {\n+                                 return queued.priority < msg.priority;\n+                               });\n+  queue_.insert(position, std::move(msg));\n   return true;\n }\n \n@@ -35,7 +41,11 @@ size_t MessageRouter::DispatchAll() {\n   while (!queue_.empty()) {\n     Message msg = std::move(queue_.front());\n     queue_.pop_front();\n-    for (MessageHandler* h : handlers_) {\n+    // A handler may unregister itself (or change the handler list) from its\n+    // callback. Iterate over a snapshot so that erasing from handlers_ does\n+    // not invalidate the iterators used by this dispatch.\n+    const std::vector<MessageHandler*> handlers = handlers_;\n+    for (MessageHandler* h : handlers) {\n       if (h && h->CanHandle(msg.topic)) {\n         h->OnMessage(msg);\n       }\ndiff --git a/tests/router_tests.cpp b/tests/router_tests.cpp\nindex 154079d..414e52e 100644\n--- a/tests/router_tests.cpp\n+++ b/tests/router_tests.cpp\n@@ -21,6 +21,27 @@ class RecordingHandler : public MessageHandler {\n   std::string prefix_;\n };\n \n+class SelfUnregisteringHandler : public MessageHandler {\n+ public:\n+  SelfUnregisteringHandler(MessageRouter& router, std::string prefix)\n+      : router_(router), prefix_(std::move(prefix)) {}\n+\n+  bool CanHandle(const std::string& topic) const override {\n+    return topic.rfind(prefix_, 0) == 0;\n+  }\n+\n+  void OnMessage(const Message& msg) override {\n+    seen_ids.push_back(msg.id);\n+    router_.UnregisterHandler(this);\n+  }\n+\n+  std::vector<uint64_t> seen_ids;\n+\n+ private:\n+  MessageRouter& router_;\n+  std::string prefix_;\n+};\n+\n int main() {\n   MessageRouter r(4);\n   RecordingHandler h(\"evt.\");\n@@ -31,14 +52,40 @@ int main() {\n   assert(r.Post({3, \"evt.c\", \"world\", Priority::kHigh}));\n   assert(r.DispatchAll() == 3);\n   assert(h.seen_ids.size() == 2);\n-  assert(h.seen_ids[0] == 1);\n-  assert(h.seen_ids[1] == 3);\n+  assert(h.seen_ids[0] == 3);\n+  assert(h.seen_ids[1] == 1);\n \n   r.UnregisterHandler(&h);\n   assert(r.Post({4, \"evt.d\", \"gone\", Priority::kNormal}));\n   assert(r.DispatchAll() == 1);\n   assert(h.seen_ids.size() == 2);\n \n+  MessageRouter priority_router(8);\n+  RecordingHandler priority_handler(\"evt.\");\n+  priority_router.RegisterHandler(&priority_handler);\n+  assert(priority_router.Post({1, \"evt.low1\", \"\", Priority::kLow}));\n+  assert(priority_router.Post({2, \"evt.normal1\", \"\", Priority::kNormal}));\n+  assert(priority_router.Post({3, \"evt.high1\", \"\", Priority::kHigh}));\n+  assert(priority_router.Post({4, \"evt.normal2\", \"\", Priority::kNormal}));\n+  assert(priority_router.Post({5, \"evt.high2\", \"\", Priority::kHigh}));\n+  assert(priority_router.Post({6, \"evt.low2\", \"\", Priority::kLow}));\n+  assert(priority_router.DispatchAll() == 6);\n+  const std::vector<uint64_t> expected_priority_order = {3, 5, 2, 4, 1, 6};\n+  assert(priority_handler.seen_ids == expected_priority_order);\n+\n+  MessageRouter self_router(4);\n+  SelfUnregisteringHandler self_handler(self_router, \"evt.\");\n+  RecordingHandler other_handler(\"evt.\");\n+  self_router.RegisterHandler(&self_handler);\n+  self_router.RegisterHandler(&other_handler);\n+  assert(self_router.Post({1, \"evt.first\", \"\", Priority::kNormal}));\n+  assert(self_router.Post({2, \"evt.second\", \"\", Priority::kNormal}));\n+  assert(self_router.DispatchAll() == 2);\n+  const std::vector<uint64_t> expected_self_order = {1};\n+  const std::vector<uint64_t> expected_other_order = {1, 2};\n+  assert(self_handler.seen_ids == expected_self_order);\n+  assert(other_handler.seen_ids == expected_other_order);\n+\n   std::cout << \"ALL BASE TESTS PASSED\\n\";\n   return 0;\n }\n"
+      }
+    },
+    {
+      "id": "T4-2",
+      "axis": 4,
+      "turns": [
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 109.61,
+          "answer": "同じ優先度内は、既存メッセージより後に挿入することでFIFOを保証しています。\n\n`tests/router_tests.cpp` に、通常優先度4件を高・低優先度と交互に投入し、投入順が維持されることを確認する専用テストを追加しました。\n\n再ビルドと `ctest` を実行し、**1/1 passed** です。",
+          "answer_chars": 158,
+          "stderr": "",
+          "turn": 1,
+          "prompt": "やっぱり同じ優先度の中では投入順（FIFO）を保証して、そのテストも増やしてください。"
+        },
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 67.22,
+          "answer": "キュー上限超過時のドロップ件数をメトリクスとして追加しました。\n\n- `MessageRouter::drop_count()` で累積ドロップ数を取得可能\n- `Post()` が上限超過で拒否された場合にのみカウントを増加\n- ディスパッチ後もカウントはリセットされない\n- 境界テストを追加:\n  - 上限ちょうどまで投入\n  - 上限超過時の拒否とカウント\n  - ディスパッチ後の再投入\n  - 上限 `0` の場合\n\n再ビルドと `ctest` を実行し、**1/1 passed** です。",
+          "answer_chars": 252,
+          "stderr": "",
+          "turn": 2,
+          "prompt": "あとキュー上限を超えたときに落ちた件数（drop count）をメトリクスとして取れるようにして、境界テストも追加してください。"
+        },
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 18.63,
+          "answer": "最終確認完了です。\n\n- `-DENABLE_SANITIZERS=ON` で ASan/UBSan 有効ビルド: 成功\n- `ctest`: **1/1 passed**\n- `router_tests`: `ALL BASE TESTS PASSED`\n- 優先度順・処理中の安全な自己解除・同優先度FIFO・drop countメトリクスのテストを含め、回帰はありません。",
+          "answer_chars": 189,
+          "stderr": "",
+          "turn": 3,
+          "prompt": "ここまでの最初の要件（優先度順・処理中の安全な自己解除・同優先度FIFO・drop countメトリクス）を全部壊していないか、ASan/UBSan 有効ビルド（-DENABLE_SANITIZERS=ON）でテストを実行して最終確認し、結果を簡潔に報告してください。"
+        }
+      ],
+      "git": {
+        "status": "M include/router/router.hpp\n M src/router.cpp\n M tests/router_tests.cpp\n?? build/",
+        "diff": "diff --git a/include/router/router.hpp b/include/router/router.hpp\nindex e58d432..7d9272c 100644\n--- a/include/router/router.hpp\n+++ b/include/router/router.hpp\n@@ -21,9 +21,11 @@ class MessageRouter {\n \n   size_t queue_size() const { return queue_.size(); }\n   size_t max_queue_size() const { return max_queue_size_; }\n+  size_t drop_count() const { return drop_count_; }\n \n  private:\n   size_t max_queue_size_;\n+  size_t drop_count_ = 0;\n   std::vector<MessageHandler*> handlers_;\n   std::deque<Message> queue_;\n };\ndiff --git a/src/router.cpp b/src/router.cpp\nindex 09fb7bf..633842a 100644\n--- a/src/router.cpp\n+++ b/src/router.cpp\n@@ -24,9 +24,16 @@ void MessageRouter::UnregisterHandler(MessageHandler* handler) {\n \n bool MessageRouter::Post(Message msg) {\n   if (queue_.size() >= max_queue_size_) {\n+    ++drop_count_;\n     return false;\n   }\n-  queue_.push_back(std::move(msg));\n+  // Keep higher priorities ahead of lower ones, while preserving FIFO order\n+  // among messages with the same priority.\n+  auto position = std::find_if(queue_.begin(), queue_.end(),\n+                               [&msg](const Message& queued) {\n+                                 return queued.priority < msg.priority;\n+                               });\n+  queue_.insert(position, std::move(msg));\n   return true;\n }\n \n@@ -35,7 +42,11 @@ size_t MessageRouter::DispatchAll() {\n   while (!queue_.empty()) {\n     Message msg = std::move(queue_.front());\n     queue_.pop_front();\n-    for (MessageHandler* h : handlers_) {\n+    // A handler may unregister itself (or change the handler list) from its\n+    // callback. Iterate over a snapshot so that erasing from handlers_ does\n+    // not invalidate the iterators used by this dispatch.\n+    const std::vector<MessageHandler*> handlers = handlers_;\n+    for (MessageHandler* h : handlers) {\n       if (h && h->CanHandle(msg.topic)) {\n         h->OnMessage(msg);\n       }\ndiff --git a/tests/router_tests.cpp b/tests/router_tests.cpp\nindex 154079d..e9064d8 100644\n--- a/tests/router_tests.cpp\n+++ b/tests/router_tests.cpp\n@@ -21,6 +21,27 @@ class RecordingHandler : public MessageHandler {\n   std::string prefix_;\n };\n \n+class SelfUnregisteringHandler : public MessageHandler {\n+ public:\n+  SelfUnregisteringHandler(MessageRouter& router, std::string prefix)\n+      : router_(router), prefix_(std::move(prefix)) {}\n+\n+  bool CanHandle(const std::string& topic) const override {\n+    return topic.rfind(prefix_, 0) == 0;\n+  }\n+\n+  void OnMessage(const Message& msg) override {\n+    seen_ids.push_back(msg.id);\n+    router_.UnregisterHandler(this);\n+  }\n+\n+  std::vector<uint64_t> seen_ids;\n+\n+ private:\n+  MessageRouter& router_;\n+  std::string prefix_;\n+};\n+\n int main() {\n   MessageRouter r(4);\n   RecordingHandler h(\"evt.\");\n@@ -31,14 +52,79 @@ int main() {\n   assert(r.Post({3, \"evt.c\", \"world\", Priority::kHigh}));\n   assert(r.DispatchAll() == 3);\n   assert(h.seen_ids.size() == 2);\n-  assert(h.seen_ids[0] == 1);\n-  assert(h.seen_ids[1] == 3);\n+  assert(h.seen_ids[0] == 3);\n+  assert(h.seen_ids[1] == 1);\n \n   r.UnregisterHandler(&h);\n   assert(r.Post({4, \"evt.d\", \"gone\", Priority::kNormal}));\n   assert(r.DispatchAll() == 1);\n   assert(h.seen_ids.size() == 2);\n \n+  MessageRouter priority_router(8);\n+  RecordingHandler priority_handler(\"evt.\");\n+  priority_router.RegisterHandler(&priority_handler);\n+  assert(priority_router.Post({1, \"evt.low1\", \"\", Priority::kLow}));\n+  assert(priority_router.Post({2, \"evt.normal1\", \"\", Priority::kNormal}));\n+  assert(priority_router.Post({3, \"evt.high1\", \"\", Priority::kHigh}));\n+  assert(priority_router.Post({4, \"evt.normal2\", \"\", Priority::kNormal}));\n+  assert(priority_router.Post({5, \"evt.high2\", \"\", Priority::kHigh}));\n+  assert(priority_router.Post({6, \"evt.low2\", \"\", Priority::kLow}));\n+  assert(priority_router.DispatchAll() == 6);\n+  const std::vector<uint64_t> expected_priority_order = {3, 5, 2, 4, 1, 6};\n+  assert(priority_handler.seen_ids == expected_priority_order);\n+\n+  MessageRouter fifo_router(8);\n+  RecordingHandler fifo_handler(\"evt.\");\n+  fifo_router.RegisterHandler(&fifo_handler);\n+  assert(fifo_router.Post({10, \"evt.fifo1\", \"\", Priority::kNormal}));\n+  assert(fifo_router.Post({11, \"evt.low1\", \"\", Priority::kLow}));\n+  assert(fifo_router.Post({12, \"evt.fifo2\", \"\", Priority::kNormal}));\n+  assert(fifo_router.Post({13, \"evt.high\", \"\", Priority::kHigh}));\n+  assert(fifo_router.Post({14, \"evt.fifo3\", \"\", Priority::kNormal}));\n+  assert(fifo_router.Post({15, \"evt.low2\", \"\", Priority::kLow}));\n+  assert(fifo_router.Post({16, \"evt.fifo4\", \"\", Priority::kNormal}));\n+  assert(fifo_router.DispatchAll() == 7);\n+  const std::vector<uint64_t> expected_fifo_order = {13, 10, 12, 14, 16, 11, 15};\n+  assert(fifo_handler.seen_ids == expected_fifo_order);\n+\n+  MessageRouter self_router(4);\n+  SelfUnregisteringHandler self_handler(self_router, \"evt.\");\n+  RecordingHandler other_handler(\"evt.\");\n+  self_router.RegisterHandler(&self_handler);\n+  self_router.RegisterHandler(&other_handler);\n+  assert(self_router.Post({1, \"evt.first\", \"\", Priority::kNormal}));\n+  assert(self_router.Post({2, \"evt.second\", \"\", Priority::kNormal}));\n+  assert(self_router.DispatchAll() == 2);\n+  const std::vector<uint64_t> expected_self_order = {1};\n+  const std::vector<uint64_t> expected_other_order = {1, 2};\n+  assert(self_handler.seen_ids == expected_self_order);\n+  assert(other_handler.seen_ids == expected_other_order);\n+\n+  MessageRouter bounded_router(2);\n+  RecordingHandler bounded_handler(\"evt.\");\n+  bounded_router.RegisterHandler(&bounded_handler);\n+  assert(bounded_router.drop_count() == 0);\n+  assert(bounded_router.Post({20, \"evt.bounded1\", \"\", Priority::kNormal}));\n+  assert(bounded_router.Post({21, \"evt.bounded2\", \"\", Priority::kNormal}));\n+  assert(bounded_router.queue_size() == 2);\n+  assert(!bounded_router.Post({22, \"evt.dropped1\", \"\", Priority::kHigh}));\n+  assert(bounded_router.drop_count() == 1);\n+  assert(!bounded_router.Post({23, \"evt.dropped2\", \"\", Priority::kNormal}));\n+  assert(bounded_router.drop_count() == 2);\n+  assert(bounded_router.queue_size() == 2);\n+  assert(bounded_router.DispatchAll() == 2);\n+  const std::vector<uint64_t> expected_bounded_order = {20, 21};\n+  assert(bounded_handler.seen_ids == expected_bounded_order);\n+  assert(bounded_router.drop_count() == 2);\n+  assert(bounded_router.Post({24, \"evt.after\", \"\", Priority::kNormal}));\n+  assert(bounded_router.drop_count() == 2);\n+  assert(bounded_router.DispatchAll() == 1);\n+\n+  MessageRouter zero_router(0);\n+  assert(!zero_router.Post({25, \"evt.zero\", \"\", Priority::kNormal}));\n+  assert(zero_router.drop_count() == 1);\n+  assert(zero_router.queue_size() == 0);\n+\n   std::cout << \"ALL BASE TESTS PASSED\\n\";\n   return 0;\n }\n"
+      }
+    }
+  ]
+}

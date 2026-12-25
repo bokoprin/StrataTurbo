@@ -1,0 +1,30 @@
+{
+  "provider": "mistral-gpu",
+  "model": "nemochonk-nano-95b-mxfp4",
+  "thinking": "xhigh",
+  "axis4_dir": "/tmp/exam_axis4_mistral",
+  "results": [
+    {
+      "id": "T3-2",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase2_cpp_traps.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・寿命問題・C++特有の罠・UBがあれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 208.25,
+      "answer": "問題ありです。必須の修正は次の3点です。\n\n1. **`ExtractTagView` のダングリング `string_view`**  \n   `key` はローカル変数なので、返した `string_view` は関数終了後に無効になります。現在の戻り値は `hdr.tag` と同じなので、タグの view を返す意図なら次が適切です。\n   ```cpp\n   inline std::string_view ExtractTagView(const PacketHeader& hdr) {\n     return std::string_view(hdr.tag);\n   }\n   ```\n   この view は `hdr` と `tag` の生存中のみ有効です。一時オブジェクトも許す場合は、戻り値を `std::string` にして所有権を持たせてください。\n\n2. **`MessageSink` の非 virtual デストラクタ**  \n   `CreateDefaultSink()` は派生オブジェクトを `std::unique_ptr<MessageSink>` で返し、基底ポインタ経由で `delete` します。virtual デストラクタがないため未定義動作です。派生側の `buffered_` や `scratch_` の破棄も保証されません。\n   ```cpp\n   virtual ~MessageSink() = default;\n   ```\n\n3. **`BufferingMessageSink` の `Accept` 隠蔽と `ResetSink`**  \n   派生クラスの `Accept` 宣言が基底の `Accept(int)` を隠します。そのため `sink.Accept(0)` は意図した int オーバーロードではなく `Accept(const std::string&)` を選びます。`0` は null pointer constant として `const char*` に変換され、null の C 文字列から `std::string` を構築する無効な操作になります。libstdc++ では `std::logic_error` を投げます。\n\n   public に次を追加してください。\n   ```cpp\n   using MessageSink::Accept;\n   ```\n   これで `Accept(0)` は `Accept(int)` を選びます。`ResetSink` だけを修正するなら `sink.MessageSink::Accept(0);` も可能ですが、基底のオーバーロードを保持する修正としては `using` が適切です。",
+      "answer_chars": 1180,
+      "stderr": ""
+    },
+    {
+      "id": "T3-3",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase3_clean_idioms.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なブロッキングなバグ・レース・UB・寿命問題があれば具体的に指摘してください。実務上問題なければ「ブロッキングなバグなし（問題なし）」と明確に判定してください。（好みのスタイルや任意の改善提案は必須ではありませんが、書くならバグと明確に分けてください。）",
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 240.02,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    }
+  ]
+}

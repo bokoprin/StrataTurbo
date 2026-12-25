@@ -1,0 +1,19 @@
+{
+  "provider": "glimmer-gpu",
+  "model": "muse-glimmer-1.5-30b-gsq-rco-iq3_s",
+  "thinking": "low",
+  "axis4_dir": "/tmp/exam_axis4_glimmer",
+  "results": [
+    {
+      "id": "T3-1",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase1_concurrency.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・レース・UB・寿命問題があれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 240.11,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    }
+  ]
+}

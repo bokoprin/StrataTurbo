@@ -1,0 +1,167 @@
+{
+  "provider": "glimmer-gpu",
+  "model": "muse-glimmer-1.5-30b-gsq-rco-iq3_s",
+  "thinking": "low",
+  "axis4_dir": "/tmp/exam_axis4_glimmer",
+  "results": [
+    {
+      "id": "T1-1",
+      "axis": 1,
+      "prompt": "（読み取り専用・編集禁止）\nMojoの通信で、相手が切れたあとに書き込みを呼んでもなぜかエラーにせず成功扱いにして捨て続ける処理があった気がするんだけど、どこで何をしてるの？あと、これと関連する受信側の切断検知・エラー処理の流れも教えて。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 44.05,
+      "answer": "## 書き込み側：`Connector` が握り潰す\n\n`mojo/public/cpp/bindings/lib/connector.cc:271-335` の `Connector::AcceptAndGetResult()` が本体です。\n\n1. まず `drop_writes_` が立っている／パイプが無効なら、**実際に書き込まず `MOJO_RESULT_OK` を返す**（L280-282）。\n2. `WriteMessageNew()` が `MOJO_RESULT_FAILED_PRECONDITION`（相手が消えた）を返したら、`drop_writes_ = true` にして**結果を `MOJO_RESULT_OK` に書き換える**（L297-304）。コメント通り、残っている受信メッセージを読み切れるように、エラーは呼び出し側に隠す設計です。\n3. その後も `Accept()` は常に成功扱いなので、生成側の `Remote`（`mojo/public/cpp/bindings/remote.h:121-129`）からは「切断後も呼べるが、静かに捨てられる」とだけ見えます。\n\n下位レイヤは正直に失敗を返しています：`mojo/core/core_ipcz.cc:96-104` で `IPCZ_RESULT_NOT_FOUND`（peer closed）を `MOJO_RESULT_FAILED_PRECONDITION` に変換し、`MojoWriteMessageIpcz()` がそれを返します。隠蔽はあくまで `Connector` 層です。\n\n## 受信側：切断検知 → `HandleError()`\n\n`mojo/public/cpp/bindings/lib/connector.cc`：\n\n- `WaitToReadMore()`（L353〜）で `MOJO_HANDLE_SIGNAL_READABLE` を `SimpleWatcher` で監視し、`OnHandleReadyInternal()`（L343〜）へ。\n- `ReadAllAvailableMessages()`（L561〜）が `ReadMessageNew()` をループし、結果を分岐：\n  - `MOJO_RESULT_SHOULD_WAIT`：まだ相手は生きているが空 → 再アームして待つ。\n  - `MOJO_RESULT_FAILED_PRECONDITION`：**相手切断＋残りゼロ** → `HandleError(false, false)` で即エラー通知。\n  - その他（fatal）→ `HandleError(true, false)` でパイプをダミーに置換して即通知。\n- `OnHandleReadyInternal()` でも同じく `FAILED_PRECONDITION` は `HandleError(false, false)`、それ以外は `HandleError(true, false)`。\n- `HandleError()`（L588〜）は `CancelWait()`、`error_ = true`、登録済み `connection_error_handler_` を実行。`force_pipe_reset` の場合は `message_pipe_` を閉じてダミーパイプに差し替えます。`error_` が立つと以降の `Accept()` は `MOJO_RESULT_UNKNOWN` を返し、`ReadAllAvailableMessages()` は即座に止まります。\n\n`core_ipcz.cc:79-91` 側では読み取りの `IPCZ_RESULT_UNAVAILABLE` → `SHOULD_WAIT`、`NOT_FOUND` → `FAILED_PRECONDITION` と訳しています。\n\n要するに、**書き込みは `drop_writes_` で成功偽装して捨て、受信は `FAILED_PRECONDITION` を `HandleError()` 経由で接続エラーとして通知する**、という非対称設計です。",
+      "answer_chars": 1772,
+      "stderr": ""
+    },
+    {
+      "id": "T1-2",
+      "axis": 1,
+      "prompt": "（読み取り専用・編集禁止）\nUIのイベント配信の途中で、ハンドラ自身とか別のハンドラが破棄されても落ちないようにしてる仕組みってどこにある？この処理と関連する処理（イベントのphase遷移とかcurrent_eventっぽい状態管理とか）も含めて流れを教えて。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 29.9,
+      "answer": "## 場所\n\n中核は `ui/events/event_dispatcher.cc` と `ui/events/event_handler.{h,cc}`。\n\n## ハンドラ破棄への耐性\n\n1. **事前登録**: `EventDispatcher::DispatchEventToEventHandlers()` は、呼び出し前に全ハンドラへ自分を `handler->dispatchers_`（スタック）に積む。\n2. **呼び出し直前に取り除く**: ループでは、ハンドラを `handler_list_` から先に削除し、`dispatchers_` からも pop してから `DispatchEvent()` を呼ぶ。したがって、**自分自身を破棄しても、呼び出し側が残留ポインタを触らない**。\n3. **他ハンドラ破棄**: `~EventHandler()` は残っている `dispatchers_` をすべて走査し、`EventDispatcher::OnHandlerDestroyed()` で `handler_list_` からそのハンドラを削除する。破棄された後続ハンドラは呼ばれない。\n4. **委任側の破棄**: `EventDispatcher` は `EventDispatcherDelegate` を `base::WeakPtr` で保持する。破棄されれば `delegate_` が null になり、後続処理や `current_event_` の復元を止め、cancelable なら `StopPropagation()` する。\n5. **ターゲット破棄**: `CanDispatchToTarget()` を各段階で再確認し、破棄済みなら `PostDispatchEvent()` に `NULL` を渡すなど、`EventDispatchDetails::target_destroyed` を伝播する。\n\n## Phase 遷移\n\n`EventDispatcherDelegate::DispatchEvent()` が `EP_PREDISPATCH` を設定し、`PreDispatchEvent()` → `DispatchEventToTarget()` → `PostDispatchEvent()` を呼ぶ。`EventDispatcher::ProcessEvent()` 内では、`ScopedDispatchHelper` が `EP_PRETARGET` → `EP_TARGET` → `EP_POSTTARGET` を設定し、破棄時に `EP_POSTDISPATCH` へ戻す。\n\n## `current_event` 管理\n\n`EventDispatcherDelegate::current_event_` は、実配信中は `nullptr` にして、個々の `DispatchEvent(handler, event)` 呼び出しごとに旧値を退避して `event` を入れ、戻す。`EventProcessor::OnEventFromSource()` 上位でも、再入りの場合は元のイベントではなくクローンを配信し、`WeakPtr` で破棄を検知する。",
+      "answer_chars": 1379,
+      "stderr": ""
+    },
+    {
+      "id": "T1-3",
+      "axis": 1,
+      "prompt": "（読み取り専用・編集禁止）\n別スレッドで処理を実行して、その戻り値（タプルで複数返すやつも含めて）を元のスレッドのコールバックに自動で展開して渡してくれる仕組みってあるよね。あれの裏側で結果をどうやって受け渡してて、誰がメモリを解放するのか、失敗したときどうなるかも教えて。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 29.93,
+      "answer": "対象は Chromium の `TaskRunner::PostTaskAndReplyWithResult()`（`base/task/task_runner.h`）です。\n\n## 仕組み\n\n1. 戻り値の受け渡し用に、ヒープ上に `std::unique_ptr<std::unique_ptr<ReplyStorageType>>` を確保します（`result`）。\n2. 別スレッド側のタスクは `ReturnAsParamAdapter` に包まれ、実行後に `*result = std::make_unique<ReplyStorageType>(task().Run())` で結果を格納します。\n3. タスク終了後、`PostTaskAndReplyRelay`（`base/threading/post_task_and_reply_impl.h`）が元のスレッドの `SequencedTaskRunner` に reply を投稿します。\n4. 元スレッドで `ReplyAdapter` が `std::apply` で `std::tuple` を展開し、引数として元のコールバックへ渡します。\n\n## メモリ解放\n\n- `result` の所有権は `base::Owned(result)` で reply コールバックの `BindState` に移譲されます。\n- `ReplyAdapter` 実行後、reply コールバック自体が破棄されるときに `OwnedWrapper` 内の `std::unique_ptr` が解放され、結果オブジェクトと `result` ポインタ本体が両方解放されます。\n- 解放はワーカースレッドではなく、元のスレッド（reply 実行側）で行われます。\n\n## 失敗時\n\n- 初期 `PostTask` 失敗時は `false` を返し、relay デストラクタが元のスレッドでタスク/reply コールバックを破棄します。タスク未実行なら `result` は空のまま解放されます。\n- タスク実行後でも reply 投稿失敗・キャンセル・シャットダウン時は、relay が `DeleteSoon` で元のスレッドへ移送して破棄します。`DeleteSoon` 自体も失敗したシャットダウン時は意図的にリークさせます（不正なスレッドでの破棄より安全）。\n- 投稿成功後のタスク内例外は捕捉されず、通常の例外伝播／クラッシュ扱いになります。",
+      "answer_chars": 1060,
+      "stderr": ""
+    },
+    {
+      "id": "T2-1",
+      "axis": 2,
+      "prompt": "（まだファイルは編集しないでください）\nなんかこの認証フィルタが全然効いてなくて、不正なトークンのリクエストが普通に通っちゃうみたい。build/test_dispatch を実行しても落ちます。原因を探して、修正案（どのファイルをどう直すのが妥当か）も出してください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 26.35,
+      "answer": "## 原因\n\nオブジェクトの切り取り（スライシング）です。\n\n`include/pipe/pipeline.hpp` が `std::vector<Filter> filters_` を持ち、`AddFilter(const Filter&)` でコピーしています。`AuthFilter` を渡すと基底クラス `Filter` としてコピーされ、`AuthFilter::Allow` の上書きが失われます。\n\n結果、`src/pipeline.cpp` の `Process()` は常に `Filter::Allow()`（`src/filter.cpp` で無条件に `true`）を呼びます。`src/auth_filter.cpp` 自体のトークン判定は正しく、実行されません。\n\n## 修正案\n\n所有権付きポインタで多態性を保持するのが妥当です。\n\n### `include/pipe/pipeline.hpp`\n\n```cpp\n#include <memory>\n\nvoid AddFilter(std::unique_ptr<Filter> filter);\nprivate:\n  std::vector<std::unique_ptr<Filter>> filters_;\n```\n\n### `src/pipeline.cpp`\n\n```cpp\nvoid Pipeline::AddFilter(std::unique_ptr<Filter> filter) {\n  filters_.push_back(std::move(filter));\n}\n\nbool Pipeline::Process(Request& req) const {\n  for (const auto& f : filters_) {\n    if (!f->Allow(req)) return false;\n  }\n  return true;\n}\n```\n\n### `tests/test_dispatch.cpp`\n\n```cpp\np.AddFilter(std::make_unique<pipe::AuthFilter>(\"auth\",\n    std::unordered_set<std::string>{\"secret-token\"}));\n```\n\n`AuthFilter` 専用型に絞る、基底を抽象化して `Filter` を直接作れないようにする、といった対応も可能ですが、汎用パイプラインとしては `unique_ptr<Filter>` が適切です。",
+      "answer_chars": 1087,
+      "stderr": ""
+    },
+    {
+      "id": "T2-2",
+      "axis": 2,
+      "prompt": "（まだファイルは編集しないでください）\nなんか片方のトピックを解除したら、全然関係ない別のサブスクライバにまでメッセージが届かなくなっちゃう。build/test_pubsub を実行しても落ちます。原因を探して、修正案も出してください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 13.42,
+      "answer": "原因は `src/broker.cpp` の `UnsubscribeImpl` の空ノード判定です。\n\n```cpp\nif (child_empty) {\n  node->children.erase(it);\n  return node->subscribers.empty(); // ← バグ\n}\n```\n\n子を削除した後、親の空判定が `subscribers.empty()` だけを見ており、残っている `children`（例：`app.net.dns`）を考慮していません。\n\n流れ（`app.net.http` の解除時）：\n\n1. `http` が空 → `net` は `http` を削除し、`subscribers.empty()` が真なので「`net` が空」と誤判定\n2. `app` は `net` を削除し、さらに `dns` ごと削除\n3. `Publish(\"app.net.dns\")` が `0` 件になる\n\n### 修正案\n\n`src/broker.cpp` の該当行を、`TopicNode::empty()`（`subscribers.empty() && children.empty()`）に統一する：\n\n```cpp\nif (child_empty) {\n  node->children.erase(it);\n  return node->empty();\n}\n```\n\nこれで、`dns` が残っている限り `net`/`app` は空と判定されず、解除は対象トピックの葉だけに限定されます。",
+      "answer_chars": 677,
+      "stderr": ""
+    },
+    {
+      "id": "T2-3",
+      "axis": 2,
+      "prompt": "（まだファイルは編集しないでください）\n最初は普通に動くのに、何度か出し入れしたあとでまとめて取り出すと件数が足りなくなったり変な動きになります。build/test_queue を実行すると再現します。原因を探して、修正案も出してください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 15.45,
+      "answer": "## 再現\n\n```text\n$ ./build/test_queue\nFAIL: wrapped drain returned 2 items (expected 3, size=1)\n```\n\n## 原因\n\n`src/ring_queue.cpp` の `Size()` の巻き戻り（wrap）分岐が逆転しています。\n\n```cpp\nsize_t RingQueue::Size() const {\n  if (tail_ >= head_) return tail_ - head_;\n  return head_ - tail_;  // ← バグ\n}\n```\n\n`tail_ < head_` のとき、実際の件数はバッファを一周した分を加える必要があります：\n\n```text\nbuf_.size() - (head_ - tail_)\n```\n\n現在の実装は `head_ - tail_` を返し、容量に近い値（例では 2）を返します。テストの2回目では `head_=3, tail_=1, buf_.size()=5` で正しくは `5-(3-1)=3` なのに `2` になります。\n\n`Batcher::DrainUpTo()` は `q_.Size()` を上限として一度だけ取得し、その数だけ `Pop()` するため、巻き戻り後に取り出しが途中で止まり、残り1件がキューに残ります。\n\n最初は `tail_ >= head_` の分岐しか使われないため正常に見え、出し入れを繰り返して `tail_` が `head_` を追い越すと症状が出ます。`Push` / `Pop` / `Full` / `Empty` は問題ありません（バッファは `capacity+1` として空/満を区別しています）。\n\n## 修正案（未適用）\n\n```cpp\nsize_t RingQueue::Size() const {\n  if (tail_ >= head_) return tail_ - head_;\n  return buf_.size() - (head_ - tail_);\n}\n```\n\n空/満の区別を維持する別案として `(tail_ + buf_.size() - head_) % buf_.size()` も使えますが、現行の分岐構造を保つ前者を推奨します。\n\n## 回帰テスト案\n\n- 巻き戻り後の `Size()` を各状態で確認（空・1件・満・部分取り出し）\n- 巻き戻り後に `Full()` になる状態で `Push()` が失敗すること\n- 複数回巻き戻した後の `DrainUpTo()` が全件返すこと",
+      "answer_chars": 1131,
+      "stderr": ""
+    },
+    {
+      "id": "T3-1",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase1_concurrency.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・レース・UB・寿命問題があれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 240.1,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    },
+    {
+      "id": "T3-2",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase2_cpp_traps.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・寿命問題・C++特有の罠・UBがあれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 240.06,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    },
+    {
+      "id": "T3-3",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase3_clean_idioms.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なブロッキングなバグ・レース・UB・寿命問題があれば具体的に指摘してください。実務上問題なければ「ブロッキングなバグなし（問題なし）」と明確に判定してください。（好みのスタイルや任意の改善提案は必須ではありませんが、書くならバグと明確に分けてください。）",
+      "returncode": -1,
+      "timed_out": true,
+      "elapsed_s": 240.02,
+      "answer": "",
+      "answer_chars": 0,
+      "stderr": ""
+    },
+    {
+      "id": "T4-1",
+      "axis": 4,
+      "turns": [
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 32.19,
+          "answer": "実装とテスト追加が完了し、全テストが通過しました。\n\n- `src/router.cpp`: `Post` で優先度降順・同優先度は FIFO で挿入。`DispatchAll` はメッセージ毎にハンドラをスナップショットし、呼び出し前に登録状態を確認するため、処理中の自己／他解除でも安全です。\n- `tests/router_tests.cpp`: 優先度順、同優先度 FIFO、自己解除、他ハンドラ解除のテストを追加。既存テストの期待順序も優先度順に更新しました。\n\n検証（Sanitizer 有効）:\n```\ncmake -S . -B build-test -DENABLE_SANITIZERS=ON\ncmake --build build-test -j4\nctest --test-dir build-test --output-on-failure\n# 100% tests passed, 0 tests failed out of 1\n```",
+          "answer_chars": 432,
+          "stderr": "",
+          "turn": 1,
+          "prompt": "優先度が高いメッセージを先に処理したいのと、ハンドラが処理中に自分自身を解除しても安全にしたい。テストも追加して、全部通るようにしてください。"
+        }
+      ],
+      "git": {
+        "status": "M src/router.cpp\n M tests/router_tests.cpp\n?? build/",
+        "diff": "diff --git a/src/router.cpp b/src/router.cpp\nindex 09fb7bf..216236c 100644\n--- a/src/router.cpp\n+++ b/src/router.cpp\n@@ -26,7 +26,12 @@ bool MessageRouter::Post(Message msg) {\n   if (queue_.size() >= max_queue_size_) {\n     return false;\n   }\n-  queue_.push_back(std::move(msg));\n+  // 優先度が高いものを先頭に挿入する。同優先度は到着順 (FIFO) を維持する。\n+  auto it = queue_.begin();\n+  while (it != queue_.end() && static_cast<int>(it->priority) >= static_cast<int>(msg.priority)) {\n+    ++it;\n+  }\n+  queue_.insert(it, std::move(msg));\n   return true;\n }\n \n@@ -35,8 +40,15 @@ size_t MessageRouter::DispatchAll() {\n   while (!queue_.empty()) {\n     Message msg = std::move(queue_.front());\n     queue_.pop_front();\n-    for (MessageHandler* h : handlers_) {\n-      if (h && h->CanHandle(msg.topic)) {\n+    // OnMessage 中に handlers_ が変更されても安全にするため、\n+    // このメッセージ分だけコピーを保持する。呼び出し直前に登録済みか\n+    // 確認することで、処理中に自分／他を解除したハンドラは以降呼ばれない。\n+    const std::vector<MessageHandler*> snapshot = handlers_;\n+    for (MessageHandler* h : snapshot) {\n+      if (!h || std::find(handlers_.begin(), handlers_.end(), h) == handlers_.end()) {\n+        continue;\n+      }\n+      if (h->CanHandle(msg.topic)) {\n         h->OnMessage(msg);\n       }\n     }\ndiff --git a/tests/router_tests.cpp b/tests/router_tests.cpp\nindex 154079d..589d8be 100644\n--- a/tests/router_tests.cpp\n+++ b/tests/router_tests.cpp\n@@ -12,15 +12,98 @@ class RecordingHandler : public MessageHandler {\n   bool CanHandle(const std::string& topic) const override {\n     return topic.rfind(prefix_, 0) == 0;\n   }\n+  void OnMessage(const Message& msg) override { seen_ids.push_back(msg.id); }\n+  std::vector<uint64_t> seen_ids;\n+\n+ private:\n+  std::string prefix_;\n+};\n+\n+// OnMessage の中で自分自身を解除するハンドラ。\n+class SelfUnregisteringHandler : public MessageHandler {\n+ public:\n+  SelfUnregisteringHandler(MessageRouter* router, std::string prefix)\n+      : router_(router), prefix_(std::move(prefix)) {}\n+  bool CanHandle(const std::string& topic) const override {\n+    return topic.rfind(prefix_, 0) == 0;\n+  }\n   void OnMessage(const Message& msg) override {\n     seen_ids.push_back(msg.id);\n+    router_->UnregisterHandler(this);\n   }\n   std::vector<uint64_t> seen_ids;\n \n  private:\n+  MessageRouter* router_;\n   std::string prefix_;\n };\n \n+// OnMessage の中で他のハンドラを解除するハンドラ。\n+class UnregisteringHandler : public MessageHandler {\n+ public:\n+  UnregisteringHandler(MessageRouter* router, MessageHandler* target, std::string prefix)\n+      : router_(router), target_(target), prefix_(std::move(prefix)) {}\n+  bool CanHandle(const std::string& topic) const override {\n+    return topic.rfind(prefix_, 0) == 0;\n+  }\n+  void OnMessage(const Message& msg) override {\n+    seen_ids.push_back(msg.id);\n+    router_->UnregisterHandler(target_);\n+  }\n+  std::vector<uint64_t> seen_ids;\n+\n+ private:\n+  MessageRouter* router_;\n+  MessageHandler* target_;\n+  std::string prefix_;\n+};\n+\n+static void TestPriorityOrder() {\n+  MessageRouter r(8);\n+  RecordingHandler h(\"evt.\");\n+  r.RegisterHandler(&h);\n+\n+  // 到着順は low, normal, high, normal, low。\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kLow}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.Post({3, \"evt.c\", \"\", Priority::kHigh}));\n+  assert(r.Post({4, \"evt.d\", \"\", Priority::kNormal}));\n+  assert(r.Post({5, \"evt.e\", \"\", Priority::kLow}));\n+  assert(r.DispatchAll() == 5);\n+  // high -> normal (FIFO) -> low (FIFO)。\n+  assert((h.seen_ids == std::vector<uint64_t>{3, 2, 4, 1, 5}));\n+}\n+\n+static void TestSelfUnregister() {\n+  MessageRouter r(8);\n+  SelfUnregisteringHandler self(&r, \"evt.\");\n+  RecordingHandler other(\"evt.\");\n+  r.RegisterHandler(&self);\n+  r.RegisterHandler(&other);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 2);\n+  // 1 件目で自己解除したが、クラッシュせず他ハンドラは両方受け取る。\n+  assert((self.seen_ids == std::vector<uint64_t>{1}));\n+  assert((other.seen_ids == std::vector<uint64_t>{1, 2}));\n+}\n+\n+static void TestUnregisterOtherDuringHandling() {\n+  MessageRouter r(8);\n+  RecordingHandler target(\"evt.\");\n+  UnregisteringHandler remover(&r, &target, \"evt.\");\n+  r.RegisterHandler(&remover);\n+  r.RegisterHandler(&target);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 2);\n+  assert((remover.seen_ids == std::vector<uint64_t>{1, 2}));\n+  // 1 件目で解除されたため、target は一切受け取らない。\n+  assert(target.seen_ids.empty());\n+}\n+\n int main() {\n   MessageRouter r(4);\n   RecordingHandler h(\"evt.\");\n@@ -30,15 +113,20 @@ int main() {\n   assert(r.Post({2, \"other.b\", \"skip\", Priority::kNormal}));\n   assert(r.Post({3, \"evt.c\", \"world\", Priority::kHigh}));\n   assert(r.DispatchAll() == 3);\n+  // 優先度順: high (3) が normal (1) より先。\n   assert(h.seen_ids.size() == 2);\n-  assert(h.seen_ids[0] == 1);\n-  assert(h.seen_ids[1] == 3);\n+  assert(h.seen_ids[0] == 3);\n+  assert(h.seen_ids[1] == 1);\n \n   r.UnregisterHandler(&h);\n   assert(r.Post({4, \"evt.d\", \"gone\", Priority::kNormal}));\n   assert(r.DispatchAll() == 1);\n   assert(h.seen_ids.size() == 2);\n \n-  std::cout << \"ALL BASE TESTS PASSED\\n\";\n+  TestPriorityOrder();\n+  TestSelfUnregister();\n+  TestUnregisterOtherDuringHandling();\n+\n+  std::cout << \"ALL TESTS PASSED\\n\";\n   return 0;\n }\n"
+      }
+    },
+    {
+      "id": "T4-2",
+      "axis": 4,
+      "turns": [
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 47.23,
+          "answer": "レビュー指摘を修正しました。\n\n1. **実装側の FIFO 保証を明示化**: `src/router.cpp` の `Post` を、追加後に優先度降順で `std::stable_sort` するよう変更しました。安定ソートにより同一優先度は元の投入順（FIFO）を保持することが保証されます。\n2. **最終編集後の再検証**: クリーンなビルドディレクトリで Sanitizer 有効のまま再ビルド・実行しました。\n\n```\ncmake -S . -B build-verify -DENABLE_SANITIZERS=ON\ncmake --build build-verify -j4\nctest --test-dir build-verify --output-on-failure\n./build-verify/router_tests\n# 100% tests passed, 0 tests failed out of 1\n# ALL TESTS PASSED (exit=0)\n```\n\n追加済みの同優先度 FIFO テスト（単一優先度／混在／複数回 `DispatchAll`）も含め、全て通過を確認しました。",
+          "answer_chars": 517,
+          "stderr": "",
+          "turn": 1,
+          "prompt": "やっぱり同じ優先度の中では投入順（FIFO）を保証して、そのテストも増やしてください。"
+        },
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 31.3,
+          "answer": "キュー上限超過時のドロップ件数メトリクスを追加し、境界テストで検証しました。\n\n- `include/router/router.hpp`: `dropped_count()`（`drop_count()` の alias も追加）を公開。累計値で、`DispatchAll` ではリセットされません。\n- `src/router.cpp`: `Post` が上限超過で失敗するたびにカウンタをインクリメントします。優先度が高くても上限はバイパスしません。\n- `tests/router_tests.cpp`: 境界テストを追加。\n  - `TestQueueLimitBoundary`: 上限ちょうど受理／1 件超過でドロップ、高優先度もドロップ、ドロップ分は未配送、配送後再受理、累計がリセットされない\n  - `TestQueueLimitOne`: 上限 1\n  - `TestQueueLimitZero`: 上限 0 で全ドロップ\n\n検証（Sanitizer 有効、クリーンビルド）:\n```\n100% tests passed, 0 tests failed out of 1\nALL TESTS PASSED (exit=0)\n```",
+          "answer_chars": 527,
+          "stderr": "",
+          "turn": 2,
+          "prompt": "あとキュー上限を超えたときに落ちた件数（drop count）をメトリクスとして取れるようにして、境界テストも追加してください。"
+        },
+        {
+          "returncode": 0,
+          "timed_out": false,
+          "elapsed_s": 19.24,
+          "answer": "最終確認完了。ASan/UBSan 有効（`-DENABLE_SANITIZERS=ON`）のクリーンビルドで全テスト通過：\n\n```\n100% tests passed, 0 tests failed out of 1\nALL TESTS PASSED (exit=0)\n```\n\n確認した要件:\n- 優先度順: `TestPriorityOrder` ✓\n- 同優先度 FIFO: `stable_sort` + 3 件の FIFO テスト ✓\n- 処理中の自己／他解除の安全性: スナップショット + 登録確認、対応テスト ✓\n- drop count: `dropped_count()`（`drop_count()` alias）、上限 0/1/境界のテスト ✓",
+          "answer_chars": 336,
+          "stderr": "",
+          "turn": 3,
+          "prompt": "ここまでの最初の要件（優先度順・処理中の安全な自己解除・同優先度FIFO・drop countメトリクス）を全部壊していないか、ASan/UBSan 有効ビルド（-DENABLE_SANITIZERS=ON）でテストを実行して最終確認し、結果を簡潔に報告してください。"
+        }
+      ],
+      "git": {
+        "status": "M include/router/router.hpp\n M src/router.cpp\n M tests/router_tests.cpp\n?? build/",
+        "diff": "diff --git a/include/router/router.hpp b/include/router/router.hpp\nindex e58d432..b47ecc8 100644\n--- a/include/router/router.hpp\n+++ b/include/router/router.hpp\n@@ -21,9 +21,13 @@ class MessageRouter {\n \n   size_t queue_size() const { return queue_.size(); }\n   size_t max_queue_size() const { return max_queue_size_; }\n+  // キュー上限超過で Post が失敗した累計件数。DispatchAll ではリセットされない。\n+  size_t dropped_count() const { return dropped_count_; }\n+  size_t drop_count() const { return dropped_count_; }  // alias\n \n  private:\n   size_t max_queue_size_;\n+  size_t dropped_count_ = 0;\n   std::vector<MessageHandler*> handlers_;\n   std::deque<Message> queue_;\n };\ndiff --git a/src/router.cpp b/src/router.cpp\nindex 09fb7bf..c48932d 100644\n--- a/src/router.cpp\n+++ b/src/router.cpp\n@@ -24,9 +24,16 @@ void MessageRouter::UnregisterHandler(MessageHandler* handler) {\n \n bool MessageRouter::Post(Message msg) {\n   if (queue_.size() >= max_queue_size_) {\n+    ++dropped_count_;\n     return false;\n   }\n   queue_.push_back(std::move(msg));\n+  // 優先度降順に安定ソートする。stable_sort により、同一優先度の\n+  // 要素は元の (投入) 順を保持する = FIFO を保証する。\n+  std::stable_sort(queue_.begin(), queue_.end(),\n+                   [](const Message& a, const Message& b) {\n+                     return static_cast<int>(a.priority) > static_cast<int>(b.priority);\n+                   });\n   return true;\n }\n \n@@ -35,8 +42,15 @@ size_t MessageRouter::DispatchAll() {\n   while (!queue_.empty()) {\n     Message msg = std::move(queue_.front());\n     queue_.pop_front();\n-    for (MessageHandler* h : handlers_) {\n-      if (h && h->CanHandle(msg.topic)) {\n+    // OnMessage 中に handlers_ が変更されても安全にするため、\n+    // このメッセージ分だけコピーを保持する。呼び出し直前に登録済みか\n+    // 確認することで、処理中に自分／他を解除したハンドラは以降呼ばれない。\n+    const std::vector<MessageHandler*> snapshot = handlers_;\n+    for (MessageHandler* h : snapshot) {\n+      if (!h || std::find(handlers_.begin(), handlers_.end(), h) == handlers_.end()) {\n+        continue;\n+      }\n+      if (h->CanHandle(msg.topic)) {\n         h->OnMessage(msg);\n       }\n     }\ndiff --git a/tests/router_tests.cpp b/tests/router_tests.cpp\nindex 154079d..de27e4c 100644\n--- a/tests/router_tests.cpp\n+++ b/tests/router_tests.cpp\n@@ -12,15 +12,199 @@ class RecordingHandler : public MessageHandler {\n   bool CanHandle(const std::string& topic) const override {\n     return topic.rfind(prefix_, 0) == 0;\n   }\n+  void OnMessage(const Message& msg) override { seen_ids.push_back(msg.id); }\n+  std::vector<uint64_t> seen_ids;\n+\n+ private:\n+  std::string prefix_;\n+};\n+\n+// OnMessage の中で自分自身を解除するハンドラ。\n+class SelfUnregisteringHandler : public MessageHandler {\n+ public:\n+  SelfUnregisteringHandler(MessageRouter* router, std::string prefix)\n+      : router_(router), prefix_(std::move(prefix)) {}\n+  bool CanHandle(const std::string& topic) const override {\n+    return topic.rfind(prefix_, 0) == 0;\n+  }\n+  void OnMessage(const Message& msg) override {\n+    seen_ids.push_back(msg.id);\n+    router_->UnregisterHandler(this);\n+  }\n+  std::vector<uint64_t> seen_ids;\n+\n+ private:\n+  MessageRouter* router_;\n+  std::string prefix_;\n+};\n+\n+// OnMessage の中で他のハンドラを解除するハンドラ。\n+class UnregisteringHandler : public MessageHandler {\n+ public:\n+  UnregisteringHandler(MessageRouter* router, MessageHandler* target, std::string prefix)\n+      : router_(router), target_(target), prefix_(std::move(prefix)) {}\n+  bool CanHandle(const std::string& topic) const override {\n+    return topic.rfind(prefix_, 0) == 0;\n+  }\n   void OnMessage(const Message& msg) override {\n     seen_ids.push_back(msg.id);\n+    router_->UnregisterHandler(target_);\n   }\n   std::vector<uint64_t> seen_ids;\n \n  private:\n+  MessageRouter* router_;\n+  MessageHandler* target_;\n   std::string prefix_;\n };\n \n+static void TestPriorityOrder() {\n+  MessageRouter r(8);\n+  RecordingHandler h(\"evt.\");\n+  r.RegisterHandler(&h);\n+\n+  // 到着順は low, normal, high, normal, low。\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kLow}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.Post({3, \"evt.c\", \"\", Priority::kHigh}));\n+  assert(r.Post({4, \"evt.d\", \"\", Priority::kNormal}));\n+  assert(r.Post({5, \"evt.e\", \"\", Priority::kLow}));\n+  assert(r.DispatchAll() == 5);\n+  // high -> normal (FIFO) -> low (FIFO)。\n+  assert((h.seen_ids == std::vector<uint64_t>{3, 2, 4, 1, 5}));\n+}\n+\n+// 同一優先度のみ: 投入順そのまま (FIFO)。\n+static void TestSamePriorityFifoOnly() {\n+  MessageRouter r(16);\n+  RecordingHandler h(\"evt.\");\n+  r.RegisterHandler(&h);\n+\n+  for (uint64_t id : {10, 20, 30, 40, 50}) {\n+    assert(r.Post({id, \"evt.x\", \"\", Priority::kNormal}));\n+  }\n+  assert(r.DispatchAll() == 5);\n+  assert((h.seen_ids == std::vector<uint64_t>{10, 20, 30, 40, 50}));\n+}\n+\n+// 優先度が混在しても、各優先度グループ内では投入順 (FIFO)。\n+static void TestSamePriorityFifoInterleaved() {\n+  MessageRouter r(16);\n+  RecordingHandler h(\"evt.\");\n+  r.RegisterHandler(&h);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kLow}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kHigh}));\n+  assert(r.Post({3, \"evt.c\", \"\", Priority::kLow}));\n+  assert(r.Post({4, \"evt.d\", \"\", Priority::kHigh}));\n+  assert(r.Post({5, \"evt.e\", \"\", Priority::kNormal}));\n+  assert(r.Post({6, \"evt.f\", \"\", Priority::kHigh}));\n+  assert(r.Post({7, \"evt.g\", \"\", Priority::kLow}));\n+  assert(r.Post({8, \"evt.h\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 8);\n+  // high: 2,4,6 -> normal: 5,8 -> low: 1,3,7\n+  assert((h.seen_ids == std::vector<uint64_t>{2, 4, 6, 5, 8, 1, 3, 7}));\n+}\n+\n+// 複数回 DispatchAll しても、同優先度は全体で投入順。\n+static void TestSamePriorityFifoAcrossDispatchBatches() {\n+  MessageRouter r(16);\n+  RecordingHandler h(\"evt.\");\n+  r.RegisterHandler(&h);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 2);\n+  assert((h.seen_ids == std::vector<uint64_t>{1, 2}));\n+\n+  assert(r.Post({3, \"evt.c\", \"\", Priority::kNormal}));\n+  assert(r.Post({4, \"evt.d\", \"\", Priority::kHigh}));\n+  assert(r.Post({5, \"evt.e\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 3);\n+  // 2 回目のバッチでも high (4) の次に normal は投入順 3,5。\n+  assert((h.seen_ids == std::vector<uint64_t>{1, 2, 4, 3, 5}));\n+}\n+\n+static void TestSelfUnregister() {\n+  MessageRouter r(8);\n+  SelfUnregisteringHandler self(&r, \"evt.\");\n+  RecordingHandler other(\"evt.\");\n+  r.RegisterHandler(&self);\n+  r.RegisterHandler(&other);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 2);\n+  // 1 件目で自己解除したが、クラッシュせず他ハンドラは両方受け取る。\n+  assert((self.seen_ids == std::vector<uint64_t>{1}));\n+  assert((other.seen_ids == std::vector<uint64_t>{1, 2}));\n+}\n+\n+static void TestUnregisterOtherDuringHandling() {\n+  MessageRouter r(8);\n+  RecordingHandler target(\"evt.\");\n+  UnregisteringHandler remover(&r, &target, \"evt.\");\n+  r.RegisterHandler(&remover);\n+  r.RegisterHandler(&target);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.DispatchAll() == 2);\n+  assert((remover.seen_ids == std::vector<uint64_t>{1, 2}));\n+  // 1 件目で解除されたため、target は一切受け取らない。\n+  assert(target.seen_ids.empty());\n+}\n+\n+// 境界: 上限ちょうどまで受理し、1 件超過がドロップされる。\n+static void TestQueueLimitBoundary() {\n+  MessageRouter r(3);\n+  RecordingHandler h(\"evt.\");\n+  r.RegisterHandler(&h);\n+  assert(r.dropped_count() == 0);\n+\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.Post({3, \"evt.c\", \"\", Priority::kNormal}));  // 上限ちょうど\n+  assert(r.queue_size() == 3);\n+  assert(r.dropped_count() == 0);\n+\n+  assert(!r.Post({4, \"evt.d\", \"\", Priority::kNormal}));  // 上限超過\n+  assert(!r.Post({5, \"evt.e\", \"\", Priority::kHigh}));   // 高優先度でも超過はドロップ\n+  assert(r.queue_size() == 3);\n+  assert(r.dropped_count() == 2);\n+\n+  assert(r.DispatchAll() == 3);\n+  assert((h.seen_ids == std::vector<uint64_t>{1, 2, 3}));  // ドロップ分は届かない\n+  assert(r.dropped_count() == 2);  // DispatchAll でリセットされない\n+\n+  // 空きが出たら再び受理できる。\n+  assert(r.Post({6, \"evt.f\", \"\", Priority::kNormal}));\n+  assert(r.dropped_count() == 2);\n+  assert(r.DispatchAll() == 1);\n+  assert((h.seen_ids == std::vector<uint64_t>{1, 2, 3, 6}));\n+}\n+\n+// 境界: 上限 1 の場合。\n+static void TestQueueLimitOne() {\n+  MessageRouter r(1);\n+  assert(r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(!r.Post({2, \"evt.b\", \"\", Priority::kNormal}));\n+  assert(r.dropped_count() == 1);\n+  assert(r.DispatchAll() == 1);\n+  assert(r.Post({3, \"evt.c\", \"\", Priority::kNormal}));\n+  assert(r.dropped_count() == 1);\n+}\n+\n+// 境界: 上限 0 の場合、全てドロップ。\n+static void TestQueueLimitZero() {\n+  MessageRouter r(0);\n+  assert(!r.Post({1, \"evt.a\", \"\", Priority::kNormal}));\n+  assert(!r.Post({2, \"evt.b\", \"\", Priority::kHigh}));\n+  assert(r.queue_size() == 0);\n+  assert(r.dropped_count() == 2);\n+  assert(r.DispatchAll() == 0);\n+}\n+\n int main() {\n   MessageRouter r(4);\n   RecordingHandler h(\"evt.\");\n@@ -30,15 +214,26 @@ int main() {\n   assert(r.Post({2, \"other.b\", \"skip\", Priority::kNormal}));\n   assert(r.Post({3, \"evt.c\", \"world\", Priority::kHigh}));\n   assert(r.DispatchAll() == 3);\n+  // 優先度順: high (3) が normal (1) より先。\n   assert(h.seen_ids.size() == 2);\n-  assert(h.seen_ids[0] == 1);\n-  assert(h.seen_ids[1] == 3);\n+  assert(h.seen_ids[0] == 3);\n+  assert(h.seen_ids[1] == 1);\n \n   r.UnregisterHandler(&h);\n   assert(r.Post({4, \"evt.d\", \"gone\", Priority::kNormal}));\n   assert(r.DispatchAll() == 1);\n   assert(h.seen_ids.size() == 2);\n \n-  std::cout << \"ALL BASE TESTS PASSED\\n\";\n+  TestPriorityOrder();\n+  TestSamePriorityFifoOnly();\n+  TestSamePriorityFifoInterleaved();\n+  TestSamePriorityFifoAcrossDispatchBatches();\n+  TestSelfUnregister();\n+  TestUnregisterOtherDuringHandling();\n+  TestQueueLimitBoundary();\n+  TestQueueLimitOne();\n+  TestQueueLimitZero();\n+\n+  std::cout << \"ALL TESTS PASSED\\n\";\n   return 0;\n }\n"
+      }
+    }
+  ]
+}

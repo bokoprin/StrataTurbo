@@ -1,7 +1,7 @@
 [Unit]
 Description=Strata API
-Conflicts=strata-nemochonk.service
-After=strata-nemochonk.service
+Conflicts=strata-nemochonk.service strata-glimmer.service
+After=strata-nemochonk.service strata-glimmer.service
 
 [Service]
 Type=simple

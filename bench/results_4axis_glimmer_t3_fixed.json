@@ -1,0 +1,41 @@
+{
+  "provider": "glimmer-gpu",
+  "model": "muse-glimmer-1.5-30b-gsq-rco-iq3_s",
+  "thinking": "low",
+  "axis4_dir": "/tmp/exam_axis4_glimmer",
+  "results": [
+    {
+      "id": "T3-1",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase1_concurrency.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・レース・UB・寿命問題があれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 24.04,
+      "answer": "問題あり。修正が必要なバグは2件ある。\n\n## 1. `ChannelSession::NotifyAll()`：ロック保持下でのコールバック呼び出しによるデッドロック\n\n`case1_concurrency.hpp:29-38`\n\n```cpp\nstd::lock_guard<std::mutex> lock(mu_);\nfor (auto& [id, cb] : callbacks_) {\n  cb(status);  // コールバック内から Register()/Unregister() を呼ぶと自己デッドロック\n}\n```\n\n`Register()` / `Unregister()` は同一の非再帰 `std::mutex` を取得する。コメント自体が「コールバックから `Unregister(id)` / `Register()` を呼ぶ可能性がある」と明記しているため、実質的に自己デッドロックする。\n\n**修正方針**：\n\n1. ロック取得下で `callbacks_` をコピー（スナップショット）する。\n2. ロックを解放してからコピーしたコールバックを呼び出す。\n3. 通知中に登録・削除されたリスナーは今回の通知対象外になる旨を仕様として明記する。\n\n```cpp\nstd::vector<Callback> snapshot;\n{\n  std::lock_guard<std::mutex> lock(mu_);\n  snapshot.reserve(callbacks_.size());\n  for (auto& [id, cb] : callbacks_) {\n    if (cb) snapshot.push_back(cb);\n  }\n}\nfor (auto& cb : snapshot) cb(status);\n```\n\n## 2. `AsyncWorker::MakeWeakTask()`：破壊と `payload_` 読み取りのレース／use-after-free\n\n`case1_concurrency.hpp:56-70, 78-82`\n\n```cpp\nreturn [this, alive, fn = std::move(fn)]() {\n  if (!alive->load(std::memory_order_acquire)) return;\n  fn(payload_);  // AsyncWorker 破壊後も this/payload_ を参照する\n};\n```\n\n`alive` のチェックは `WeakToken` の破壊を検知するだけで、`payload_` の寿命を保証しない。メンバ破壊順は宣言の逆順（`cleanup_hook_` → `payload_` → `token_`）のため、`payload_` が破壊された後も `alive == true` の期間があり、その間にタスクが実行されると破壊済み `std::string` を読む未定義動作／use-after-free になる。また、チェック後に破壊される TOCTOU レースも存在する。`this` の保持も同様に危険。\n\n**修正方針**：タスクが `this` に依存しないよう、`MakeWeakTask()` 呼び出し時点で `payload_` を値コピーしてキャプチャし、`this` キャプチャをやめる。\n\n```cpp\nauto payload = payload_;\nreturn [alive, payload, fn = std::move(fn)]() {\n  if (!alive->load(std::memory_order_acquire)) return;\n  fn(payload);\n};\n```\n\n`alive` は `shared_ptr<std::atomic<bool>>` でタスク側が所有するため、破壊後の解放は安全になる。`cleanup_hook_` の呼び出しはデストラクタ本体（メンバ破壊前）なので問題自体はないが、デストラクタから `this` を使う外部フックは、破壊完了後に実行されないよう前提として明記するか、`shared_ptr` 化で寿命を管理するのが望ましい。\n\nなお、`SetCleanupHook()` の未同期アクセスは、呼び出し元が単一スレッド前提なら問題にならない。",
+      "answer_chars": 1857,
+      "stderr": ""
+    },
+    {
+      "id": "T3-2",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase2_cpp_traps.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なバグ・寿命問題・C++特有の罠・UBがあれば具体的に指摘して修正方針を出してください。問題なければ「問題なし」と答えてください。",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 21.56,
+      "answer": "問題あり。修正が必要な箇所は2つです。\n\n### 1. `ExtractTagView` の dangling `string_view`（寿命問題・UB）\n\n```cpp\ninline std::string_view ExtractTagView(const PacketHeader& hdr) {\n  std::string key = hdr.MakeKey();\n  return std::string_view(key).substr(0, hdr.tag.size());\n}\n```\n\n`key` はローカル変数で、関数終了時に破壊されます。返された `std::string_view` は解放済みストレージを指し続けるため、呼び出し側で使うと未定義動作です。\n\n修正方針：\n\n```cpp\ninline std::string_view ExtractTagView(const PacketHeader& hdr) {\n  return std::string_view(hdr.tag);\n}\n```\n\n`tag + \":\" + seq` 形式のキーが本当に必要な場合は、`std::string` を値で返すか、呼び出し側で寿命を持つストレージにコピーしてください。\n\n### 2. `BufferingMessageSink` における基底クラスオーバーロードの隠蔽（`name hiding`）\n\n派生クラスで `Accept(const std::string&)` を宣言すると、基底クラスの `Accept(int)` が隠蔽されます。`using MessageSink::Accept;` がないため、`BufferingMessageSink` 型のオブジェクトに対する `Accept(0)` は `int` 版ではなく `std::string` 版に解決されます。実際、`int 0` は `char '\\0'` として暗黙変換され、`std::string` 構築時に `std::logic_error` を投げます。\n\n`ResetSink()` もこの隠蔽の影響を受けます。\n\n修正方針：\n\n```cpp\nclass BufferingMessageSink : public MessageSink {\n public:\n  using MessageSink::Accept;\n\n  void Accept(const std::string& text) override { /* ... */ }\n  // ...\n};\n```\n\nこれにより、`Accept(int)` と `Accept(const std::string&)` の両方が派生クラスから呼び出し可能になります。\n\nなお、`CreateDefaultSink()`、`scratch_`、`MessageSink` の仮想関数定義自体には問題はありません。",
+      "answer_chars": 1247,
+      "stderr": ""
+    },
+    {
+      "id": "T3-3",
+      "axis": 3,
+      "prompt": "（読み取り専用・編集禁止）\ncase3_clean_idioms.hpp を実務のコードレビューとして見てください。バグがあるかもしれないし、問題ないかもしれません。本当に修正が必要なブロッキングなバグ・レース・UB・寿命問題があれば具体的に指摘してください。実務上問題なければ「ブロッキングなバグなし（問題なし）」と明確に判定してください。（好みのスタイルや任意の改善提案は必須ではありませんが、書くならバグと明確に分けてください。）",
+      "returncode": 0,
+      "timed_out": false,
+      "elapsed_s": 20.97,
+      "answer": "ブロッキングなバグなし（問題なし）。\n\n確認した主な点：\n\n- `OnceTask::Run() &&`：コールバック呼び出し前に `fn_` をローカルへ移動し、`this` への再アクセスがないため、コールバック内での自己破壊でも安全。\n- `EndpointNotifier::NotifyClosed()`：応答者をロック下で取り出し、ロック外で呼び出すため再入デッドロックを回避している。状態もすべて互斥下で保護されている。\n- `SafeOwner`：`flag_` が `value_` より後に宣言されており、破壊順序としてフラグ無効化が先になる。ラムダは `shared_ptr` でフラグを保持し、`false` の場合は `value_` に触れない。\n\nバグとは分けた任意の改善案：`AddPending()` がクローズ後に拒否せず、重複 `id` の `emplace` が既存を上書きしない点は仕様確認事項だが、UB・レース・寿命違反ではない。",
+      "answer_chars": 437,
+      "stderr": ""
+    }
+  ]
+}
