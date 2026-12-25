@@ -1,0 +1,361 @@
+{
+  "exam_id": "chromium-cpp20-v1",
+  "repo_path": "/home/shinsuke/chromium/src",
+  "repo_commit": "c5fe419cfe",
+  "total_points": 100,
+  "points_per_question": 5,
+  "questions": [
+    {
+      "id": "Q01",
+      "difficulty": "high",
+      "category": "message_passing",
+      "title": "Mojo MessageDispatcher::Accept の実行順序と再入破棄ガード",
+      "prompt": "mojo/public/cpp/bindings/lib/message_dispatcher.cc と message_dispatcher.h を調査し、(1) MessageDispatcher::Accept(Message*) 内で validator_ / filter_->WillDispatch / sink_->Accept / filter_->DidDispatchOrReject が実行される正確な順序、(2) どの条件で以降の処理が短絡 return されるか、(3) weak_self を取得・チェックしている正確なタイミングとその理由（何が破棄され得るか）、(4) sink_ に RAW_PTR_EXCLUSION が付いている理由のコメントを簡潔に答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/message_dispatcher.h",
+        "mojo/public/cpp/bindings/lib/message_dispatcher.cc"
+      ],
+      "rubric": [
+        "MessageDispatchContext の構築後、validator_(message) -> false で即 return false",
+        "filter_ が nullptr なら sink_->Accept(message) を直接 return",
+        "filter_ あり: weak_factory_.GetWeakPtr() を WillDispatch の前に取得し、WillDispatch が false なら return false（DidDispatchOrReject は呼ばれない）",
+        "sink_->Accept(message) 実行後に !weak_self なら DidDispatchOrReject を呼ばず result を返す（sink_->Accept 内で MessageDispatcher 自身が破棄され得るため）",
+        "RAW_PTR_EXCLUSION は speedometer3 解析に基づくパフォーマンス理由"
+      ]
+    },
+    {
+      "id": "Q02",
+      "difficulty": "high",
+      "category": "message_passing",
+      "title": "Mojo Connector::AcceptAndGetResult のエラー変換と drop_writes_",
+      "prompt": "mojo/public/cpp/bindings/lib/connector.cc を調査し、(1) Connector::Accept(Message*) と AcceptAndGetResult(Message*) の関係、(2) error_ が true の場合と message_pipe_ が無効または drop_writes_ が true の場合にそれぞれ何を返すか、(3) WriteMessageNew が MOJO_RESULT_FAILED_PRECONDITION を返したときに drop_writes_ と戻り値 rv をどう書き換えるかとその設計理由、(4) MOJO_RESULT_BUSY が返った場合の挙動を答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/lib/connector.cc"
+      ],
+      "rubric": [
+        "Accept() は AcceptAndGetResult() を呼び MOJO_RESULT_OK かどうかを bool で返す",
+        "TS_UNCHECKED_READ(error_) が true なら MOJO_RESULT_UNKNOWN、!message_pipe_.is_valid() || drop_writes_ なら MOJO_RESULT_OK",
+        "MOJO_RESULT_FAILED_PRECONDITION 時は drop_writes_ = true にし rv = MOJO_RESULT_OK に偽装して返す（未処理の受信バックログを消費し終える前に失敗扱いにしないため）",
+        "MOJO_RESULT_BUSY 時は NOTREACHED() で停止（自ハンドル転送・別シーケンス競合・2フェーズ read/write 中など）",
+        "lock_ なし＆task_runner_ ありのとき DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_) を行い、書き込みは MayAutoLock locker(&lock_) で保護"
+      ]
+    },
+    {
+      "id": "Q03",
+      "difficulty": "high",
+      "category": "message_passing",
+      "title": "IPC::ChannelProxy::Context の自己参照寿命管理と多重 Close",
+      "prompt": "ipc/ipc_channel_proxy.cc を調査し、(1) ChannelProxy::Context が IPC スレッド向けに自身の参照カウントを増減する2つのメソッドとそれぞれの呼び出し、(2) Close() が複数回呼ばれたときに何が起き、OnChannelClosed() で二重 Release をどう防いでいるか、(3) Clear() が何をクリアし何を防ぐか、(4) Init() で create_pipe_now が POSIX/Fuchsia の MODE_SERVER_FLAG 時にどう扱われるかを答えてください。",
+      "files": [
+        "ipc/ipc_channel_proxy.cc"
+      ],
+      "rubric": [
+        "OnChannelOpened() で AddRef() し、OnChannelClosed() で ClearChannel() の後に Release()（自己破棄の可能性あり）",
+        "OnChannelClosed() は先頭で if (!channel_) return; により 2回目以降を無視し二重 Release を防止",
+        "Clear() は listener_ = nullptr にし、閉鎖後にキュー済みの OnDispatchConnected/OnDispatchError 等が無視されるようにする",
+        "POSIX/Fuchsia では mode & Channel::MODE_SERVER_FLAG の場合に create_pipe_now = true を強制（ソケット/FDを即座に作成し競合回避）",
+        "CreateChannel/OnChannelOpened は ipc_task_runner_ に PostTask される（create_pipe_now=true 時は CreateChannel を同期実行）"
+      ]
+    },
+    {
+      "id": "Q04",
+      "difficulty": "high",
+      "category": "message_passing",
+      "title": "base::TaskRunner::PostTaskAndReplyWithResult のスレッド間値受け渡し",
+      "prompt": "base/task/task_runner.h と base/task/post_task_and_reply_with_result_internal.h を調査し、(1) PostTaskAndReplyWithResult のテンプレート制約（requires 節）、(2) 戻り値を保持するヒープオブジェクトの正確な型と所有権の移動（誰が delete するか）、(3) ReturnAsParamAdapter と ReplyAdapter の役割、(4) task が std::tuple<A, B> を返したときと単一型 T を返したときの ensure_tuple の振る舞いの違いを答えてください。",
+      "files": [
+        "base/task/task_runner.h",
+        "base/task/post_task_and_reply_with_result_internal.h"
+      ],
+      "rubric": [
+        "requires(IsBaseCallback<TaskCallbackType<void()>> && IsBaseCallback<ReplyCallbackType<void()>>) により OnceCallback / RepeatingCallback 両方にマッチ",
+        "auto* result = new std::unique_ptr<ReplyStorageType>(); を確保し、reply 側の base::Owned(result) が所有権を持ち破棄時に delete する",
+        "ReturnAsParamAdapter は task を Run して *result = std::make_unique<ReplyStorageType>(...) に格納、ReplyAdapter は std::apply で **result のタプルを展開して callback を呼ぶ",
+        "ensure_tuple<T> は std::tuple<T> にラップし、部分特殊化 ensure_tuple<std::tuple<Args...>> はそのまま std::tuple<Args...> を保持（二重ラップを防ぐ）",
+        "内部では PostTaskAndReply(from_here, BindOnce(ReturnAsParamAdapter, ...), BindOnce(ReplyAdapter, ...)) に委譲"
+      ]
+    },
+    {
+      "id": "Q05",
+      "difficulty": "high",
+      "category": "polymorphism",
+      "title": "mojo::MessageReceiver 階層の仮想関数シグネチャ比較",
+      "prompt": "mojo/public/cpp/bindings/message.h を調査し、MessageReceiver, MessageReceiverWithResponder, MessageReceiverWithResponderStatus の3クラスについて、(1) 継承関係、(2) それぞれの純粋仮想メソッド名・正確な引数型・[[nodiscard]] 属性の有無、(3) MessageReceiverWithResponder と MessageReceiverWithResponderStatus が別階層として存在する設計理由を答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/message.h"
+      ],
+      "rubric": [
+        "MessageReceiverWithResponder と MessageReceiverWithResponderStatus はどちらも MessageReceiver を public 継承（両者の間に直接の継承関係はない）",
+        "MessageReceiver: [[nodiscard]] virtual bool Accept(Message* message) = 0;",
+        "MessageReceiverWithResponder: [[nodiscard]] virtual bool AcceptWithResponder(Message* message, std::unique_ptr<MessageReceiver> responder) = 0;",
+        "MessageReceiverWithResponderStatus: [[nodiscard]] virtual bool AcceptWithResponder(Message* message, std::unique_ptr<internal::ResponderThunk> responder) = 0;",
+        "Status 版は応答を運ぶ MessagePipe の接続状態 (IsValid/IsConnected 等) を実装側が知る必要があるケース用"
+      ]
+    },
+    {
+      "id": "Q06",
+      "difficulty": "high",
+      "category": "polymorphism",
+      "title": "ui::EventHandler のダブルディスパッチ風ルーティングと EventDispatcher 3フェーズ",
+      "prompt": "ui/events/event_handler.h/.cc と ui/events/event_dispatcher.cc を調査し、(1) EventHandler::OnEvent(Event*) がイベント種別ごとに振り分ける仮想メソッドを全6つ列挙しその順序を示してください、(2) EventDispatcher::ProcessEvent の PreTarget / Target / PostTarget の各フェーズでどのハンドラが呼ばれ、いつ早期 return するか、(3) EventHandler::OnEvent が if-else if 連鎖であることを踏まえた仮想ディスパッチ上の注意点を答えてください。",
+      "files": [
+        "ui/events/event_handler.h",
+        "ui/events/event_handler.cc",
+        "ui/events/event_dispatcher.cc"
+      ],
+      "rubric": [
+        "正確な順序: IsKeyEvent->OnKeyEvent, IsMouseEvent->OnMouseEvent, IsScrollEvent->OnScrollEvent, IsTouchEvent->OnTouchEvent, IsGestureEvent->OnGestureEvent, IsCancelModeEvent->OnCancelMode",
+        "ProcessEvent: CanAcceptEvent 失敗なら即終了 -> EP_PRETARGET (GetPreTargetHandlers) -> event->handled() なら return -> EP_TARGET (delegate_ && CanDispatchToTarget && target_handler()) -> event->handled() なら return -> EP_POSTTARGET (GetPostTargetHandlers)",
+        "OnEvent をオーバーライドした派生クラスは未処理イベントについて基底の EventHandler::OnEvent にチェーンしないと OnKeyEvent 等が呼ばれない",
+        "handler_list_ は EP_PRETARGET 後に CHECK(handler_list_.empty()) が走る",
+        "ScopedDispatchHelper が開始時に result=ER_UNHANDLED、デストラクタで phase=EP_POSTDISPATCH を設定"
+      ]
+    },
+    {
+      "id": "Q07",
+      "difficulty": "high",
+      "category": "polymorphism",
+      "title": "net::URLRequestJob::Read と ReadRawData の非仮想インタフェース構造と Kill",
+      "prompt": "net/url_request/url_request_job.h と url_request_job.cc を調査し、(1) 公開 API の Read(IOBuffer*, int) が仮想関数でないことと、内部でどのようにサブクラスの ReadRawData へ到達するかの経路、(2) 同期完了時と ERR_IO_PENDING 時の分岐、(3) Start() が純粋仮想関数である一方 ReadRawData がデフォルト実装を持つこと、(4) URLRequestJob::Kill() が何を行うかを答えてください。",
+      "files": [
+        "net/url_request/url_request_job.h",
+        "net/url_request/url_request_job.cc"
+      ],
+      "rubric": [
+        "Read() は非仮想で pending_read_buffer_ = buf 後に source_stream_->Read(..., BindOnce(&URLRequestJob::SourceStreamReadComplete, weak_factory_.GetWeakPtr(), false)) を呼ぶ",
+        "フィルタチェーンの末端 URLRequestJobSourceStream::Read が URLRequestJob::ReadRawData (virtual) を呼び戻す",
+        "ERR_IO_PENDING ならそのまま ERR_IO_PENDING を返し、それ以外は同期的に SourceStreamReadComplete(true, result) を呼んで result を返す",
+        "Start() は virtual void Start() = 0、ReadRawData は virtual int ReadRawData(IOBuffer*, int)（非純粋仮想）",
+        "Kill() は weak_factory_.InvalidateWeakPtrs() の後に NotifyCanceled() を呼ぶ（コメント通り多重呼び出し耐性と非同期通知の要件がある）"
+      ]
+    },
+    {
+      "id": "Q08",
+      "difficulty": "high",
+      "category": "overloading",
+      "title": "base::BindOnce / BindRepeating の ellipsis オーバーロードと解決順位",
+      "prompt": "base/functional/bind.h と base/functional/bind_internal.h を調査し、(1) BindOnce / BindRepeating に宣言されている非テンプレートオーバーロードの正確なシグネチャ、(2) それらが通常の呼び出しで絶対に使われない C++ 標準規格上の理由（変換シーケンスの順位）、(3) 戻り値型に void ではなく BindFailedCheckPreviousErrors を使う理由、(4) Unretained() に用意されている主なオーバーロードの種類を答えてください。",
+      "files": [
+        "base/functional/bind.h",
+        "base/functional/bind_internal.h"
+      ],
+      "rubric": [
+        "BindFailedCheckPreviousErrors BindOnce(...); および BindFailedCheckPreviousErrors BindRepeating(...);",
+        "[over.ics.rank/2.2] により standard conversion sequence > user-defined conversion sequence > ellipsis conversion sequence のため、テンプレート型推論に失敗したときのみ最後の手段として選択される",
+        "戻り値型を void にすると auto cb = BindOnce(...) で 'variable has incomplete type void' という余計な二次エラーが出るため、空タグ構造体 BindFailedCheckPreviousErrors を返す",
+        "Unretained は T*, const raw_ptr<T, Traits>&, raw_ptr<T, Traits>&&, const raw_ref<T, Traits>&, raw_ref<T, Traits>&& のオーバーロードを持つ",
+        "raw_ptr は UnretainedWrapper、raw_ref は UnretainedRefWrapper（MayNotDangle）を返す"
+      ]
+    },
+    {
+      "id": "Q09",
+      "difficulty": "high",
+      "category": "overloading",
+      "title": "base::OnceCallback::Run の ref-qualifier オーバーロードと自己破棄安全",
+      "prompt": "base/functional/callback.h を調査し、(1) OnceCallback の Run() の2つのオーバーロード（const& と &&）の振る舞いの違い、(2) const& 版が = delete ではなく static_assert(!sizeof(*this), ...) になっていることの意味、(3) && 版で holder_ をローカル変数へ std::move してから f(...) を呼ぶ理由、(4) RepeatingCallback から OnceCallback への変換コンストラクタと std::nullptr_t コンストラクタの状態を答えてください。",
+      "files": [
+        "base/functional/callback.h"
+      ],
+      "rubric": [
+        "Run(Args...) const& は static_assert(!sizeof(*this), ...)（依存式でテンプレート実体化時のみ発火し、分かりやすいエラーメッセージを出す）で禁止",
+        "Run(Args...) && は CHECK(!is_null()) の後、internal::BindStateHolder holder = std::move(holder_); でローカルへ移し、PolymorphicInvoke 関数ポインタ経由で呼び出す",
+        "ローカルへ move する理由は (a) 呼び出し完了時に内部状態をクリア済みにしておくこと、(b) 実行されたコールバックが this を破棄しても呼び出し後に this へ触れずに済むこと",
+        "OnceCallback(RepeatingCallback<RunType> other) は非 explicit で暗黙変換可能（holder_ を move）、operator= も同様に定義",
+        "OnceCallback(std::nullptr_t) = delete;（曖昧さ防止のため禁止）"
+      ]
+    },
+    {
+      "id": "Q10",
+      "difficulty": "high",
+      "category": "overloading",
+      "title": "mojo::StructTraits の特殊化契約と Read() 戻り値オーバーロード",
+      "prompt": "mojo/public/cpp/bindings/struct_traits.h を調査し、(1) プライマリテンプレート StructTraits<DataViewType, T> が特殊化漏れをどう検出するか、(2) Read() に許可されている2種類の静的シグネチャとそれぞれのエラー報告機能の違い、(3) IsNull() / SetToNull() を定義しない場合の正確な挙動、(4) フィールド getter に non-const 参照 (T&) を使う場合の制約を答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/struct_traits.h"
+      ],
+      "rubric": [
+        "プライマリテンプレート内に static_assert(false, ...) を持ち、未特殊化時にコンパイルエラーにする",
+        "Read() は static bool Read(DataViewType, T*) または static base::expected<void, DeserializationError> Read(DataViewType, T*) の2種。後者は DeserializationError により return 箇所の base::Location（任意で CustomCode int32）を最大4件クラッシュキー mojo-bad-message-trace-1..4 に記録",
+        "IsNull 未定義時は常に non-null 扱い。SetToNull 未定義時は受信側 null が不正扱いとなりメッセージパイプが切断される",
+        "IsNull が true を返した場合はどのフィールド getter も呼ばれないことが保証される",
+        "non-const 参照を使う場合、typemap で pass-by-value（[move_only] や [copyable_pass_by_value]）指定が必要で、他 StructTraits/UnionTraits からの getter も non-const 参照/値で返す必要がある"
+      ]
+    },
+    {
+      "id": "Q11",
+      "difficulty": "ultra",
+      "category": "message_passing",
+      "title": "interface_endpoint_client.cc 匿名名前空間の3種の MessageReceiver 派生クラス",
+      "prompt": "mojo/public/cpp/bindings/lib/interface_endpoint_client.cc（125〜225行付近）を調査し、SyncResponseSignaler, ForwardToCallingThread, ForwardSameThreadResponder の3クラスそれぞれについて、Accept(Message*) とデストラクタ（またはメンバ寿命）がどのようにデッドロック防止・スレッド越え応答・不要応答の破棄を実現しているかを正確に答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/lib/interface_endpoint_client.cc"
+      ],
+      "rubric": [
+        "SyncResponseSignaler: Accept() で response_->message を move 格納・received=true・event.Signal() した後に response_=nullptr にする。デストラクタは Accept が呼ばれなかった場合に if (response_) response_->event.Signal() で待機側のハングを防ぐ",
+        "ForwardToCallingThread: コンストラクタで caller_task_runner_(SequencedTaskRunner::GetCurrentDefault()) を捕捉。Accept() で responder_ と *message を std::move して caller_task_runner_->PostTask(CallAcceptAndDeleteResponder) に移譲し、直後の this 破棄で responder_ が消えるのを防ぐ",
+        "ForwardToCallingThread デストラクタは caller_task_runner_->DeleteSoon(location_, std::move(responder_)) を呼ぶ（未応答破棄時も呼び出し元シーケンスで安全に解放）",
+        "ForwardSameThreadResponder: Accept() で if (proxy_->HasOneRef()) return false; により、自分以外に ThreadSafeProxy への参照が残っていなければ応答を捨て、そうでなければ responder_->Accept(message) に転送する",
+        "3クラスすべて mojo::MessageReceiver を public 継承している"
+      ]
+    },
+    {
+      "id": "Q12",
+      "difficulty": "ultra",
+      "category": "message_passing",
+      "title": "mojo::internal::ResponderThunk の未応答エラー伝播とシャットダウン耐性",
+      "prompt": "mojo/public/cpp/bindings/lib/responder_thunk.h と responder_thunk.cc を調査し、(1) ResponderThunk::~ResponderThunk() が !accept_was_invoked_ のときに同一シーケンスと別シーケンスで取る分岐の違い、(2) 別シーケンス時に base::ThreadPoolInstance::ScopedFizzleBlockShutdownTasks をインスタンス化する理由、(3) 同一シーケンス上で別 TaskRunner から RaiseError() を直接呼んでも安全とされる理由、(4) IsConnectedForTesting() と IsConnectedAsync() の違いを答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/lib/responder_thunk.h",
+        "mojo/public/cpp/bindings/lib/responder_thunk.cc"
+      ],
+      "rubric": [
+        "accept_was_invoked_ は Accept() で true にセットされ DCHECK(message->has_flag(Message::kFlagIsResponse)) を確認",
+        "~ResponderThunk() で !accept_was_invoked_ のとき、RunsTasksInCurrentSequence() が true なら endpoint_client_ を確認して直接 endpoint_client_->RaiseError() を呼ぶ",
+        "別シーケンスなら ScopedFizzleBlockShutdownTasks fizzler を生成した上で task_runner_->PostTask(BindOnce(&InterfaceEndpointClient::RaiseError, endpoint_client_))（シャットダウン後に BLOCK_SHUTDOWN シーケンスへ投げたタスクを fizzle させるため、crbug.com/1442134）",
+        "同一スレッド上の別タスクランナーでも、RaiseError() 自体が正しいタスクランナー上で非同期にエラーを発生させるため直接呼び出しが安全",
+        "IsConnectedForTesting() は同一シーケンス DCHECK 付きの同期判定、IsConnectedAsync() は任意シーケンスから呼べて必要に応じ PostTask で DetermineIfEndpointIsConnected を実行する"
+      ]
+    },
+    {
+      "id": "Q13",
+      "difficulty": "ultra",
+      "category": "message_passing",
+      "title": "mojo::Connector の再入・バッチディスパッチ・pause 相互作用",
+      "prompt": "mojo/public/cpp/bindings/lib/connector.cc（439〜570行付近）を調査し、(1) DispatchMessage で incoming_receiver_->Accept(&message) が戻った直後に !weak_self をチェックする理由、(2) enforce_errors_from_incoming_receiver_ と receiver_result の関係、(3) ScheduleDispatchOfPendingMessagesOrWaitForMore が pending_message_count == 0 と > 0 で取る処理の違い、(4) ReadAllAvailableMessages のループで MOJO_RESULT_OK 時に継続を止める3つの条件を答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/lib/connector.cc"
+      ],
+      "rubric": [
+        "incoming_receiver_->Accept(&message) 中に Connector 自身が破棄される可能性があるため weak_self で生存確認し、破棄済みならメンバ is_dispatching_ 等に触らず receiver_result を返す",
+        "dispatch_tracker は !is_dispatching_ && nesting_observer_ のときのみ emplace し、Accept 復帰後に is_dispatching_ = false と dispatch_tracker.reset() を行う",
+        "enforce_errors_from_incoming_receiver_ && !receiver_result のとき HandleError(true, false) を呼び return false",
+        "pending_message_count == 0 のときだけ handle_watcher_->ArmOrNotify() で監視に戻る。> 0 のときは pending_message_count > num_pending_dispatch_tasks_ の間 PostDispatchNextMessageFromPipe() を積む",
+        "ReadAllAvailableMessages の MOJO_RESULT_OK 分岐の停止条件3つ: !DispatchMessage(...) || !weak_self || paused_"
+      ]
+    },
+    {
+      "id": "Q14",
+      "difficulty": "ultra",
+      "category": "message_passing",
+      "title": "InterfaceEndpointClient::NotifyError のデッドロック回避とエラーハンドラ分岐",
+      "prompt": "mojo/public/cpp/bindings/lib/interface_endpoint_client.cc（665〜704行付近）を調査し、(1) encountered_error_ ガード後の async_responders_ の解放手順がなぜ std::swap + ロック外スタック破棄になっているか、(2) control_message_proxy_.OnConnectionError() とエラーハンドラ呼び出しの順序、(3) error_handler_ と error_with_reason_handler_ の優先順位と、reason が std::nullopt の場合に error_with_reason_handler_ に渡る引数を答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/lib/interface_endpoint_client.cc"
+      ],
+      "rubric": [
+        "async_responders_lock_ 下で std::unique_ptr<AsyncResponderMap> responders; に std::swap(responders, async_responders_) し、ロック解放後に NotifyError のスタック巻き戻しで破棄する",
+        "理由: 保留中の応答コールバックが this (endpoint) を所有している可能性やロック再入・破棄の副作用を避けるため",
+        "先に encountered_error_ = true、次に responders を退避、その後 control_message_proxy_.OnConnectionError() を呼んでから error_handler_ / error_with_reason_handler_ を呼ぶ",
+        "if (error_handler_) が優先、else if (error_with_reason_handler_) でどちらも std::move(...).Run(...)",
+        "reason が空 (std::nullopt) のときは custom_reason=0, description=std::string() を渡す"
+      ]
+    },
+    {
+      "id": "Q15",
+      "difficulty": "ultra",
+      "category": "polymorphism",
+      "title": "MultiplexRouter の多重継承・PassKey オーバーロード・MessageWrapper のロック契約",
+      "prompt": "mojo/public/cpp/bindings/lib/multiplex_router.h と multiplex_router.cc（290〜346行付近）を調査し、(1) MultiplexRouter が public 継承する3つの基底クラス、(2) 公開コンストラクタに2つのオーバーロードが存在する理由（PassKey の型）、(3) 内部クラス MessageWrapper のデストラクタが満たすべき事前条件と being_destructed_ チェックの意味、(4) DeserializeEndpointHandlesAndTake() の失敗時処理とロック制約を答えてください。",
+      "files": [
+        "mojo/public/cpp/bindings/lib/multiplex_router.h",
+        "mojo/public/cpp/bindings/lib/multiplex_router.cc"
+      ],
+      "rubric": [
+        "3つの基底クラス: MessageReceiver, AssociatedGroupController, PipeControlMessageHandlerDelegate",
+        "PassKey<MultiplexRouter> 版と PassKey<test::TestableMultiplexRouter> 版の2オーバーロード（外部直接生成を防ぎ、テスト用サブクラス TestableMultiplexRouter からの生成だけ許可する）",
+        "~MessageWrapper() は router_ && !value_.IsNull() なら router_->AssertLockAcquired() を満たす必要があり、!router_->being_destructed_ のときのみ router_->CloseEndpointsForMessage(value_) を呼ぶ（半破棄中のルーターへの呼び出し防止）",
+        "DeserializeEndpointHandlesAndTake() はロック外で呼ぶ必要があり、DeserializeAssociatedEndpointHandles(router_) が false なら一部だけ逆シリアル化されたエンドポイントハンドルをロック外で破棄するため value_.Reset() して空の Message() を返す",
+        "MessageWrapper::router_ は RAW_PTR_EXCLUSION（サンプリングプロファイラ結果に基づく性能理由）"
+      ]
+    },
+    {
+      "id": "Q16",
+      "difficulty": "ultra",
+      "category": "polymorphism",
+      "title": "EventDispatcher と EventHandler の相互破棄追跡・current_event_ 退避の罠",
+      "prompt": "ui/events/event_dispatcher.cc と ui/events/event_handler.cc を調査し、(1) EventDispatcher::DispatchEventToEventHandlers と EventHandler::~EventHandler の間で dispatchers_ スタックがどう操作され、ディスパッチ中に別のハンドラが破棄されたときに何が起きるか、(2) list->begin() を pop した後に DispatchEvent を呼ぶ順序の意味、(3) EventDispatcherDelegate::DispatchEventToTarget が current_event_ を old_event に退避しながら nullptr に書き換える箇所と、EventDispatcher::DispatchEvent 側の退避・復元との対比を答えてください。",
+      "files": [
+        "ui/events/event_dispatcher.cc",
+        "ui/events/event_handler.cc"
+      ],
+      "rubric": [
+        "DispatchEventToEventHandlers 開始時に全 handler について handler->dispatchers_.push(this) する",
+        "while ループで先頭 handler に対し CHECK(handler->dispatchers_.top() == this)、pop()、list->erase(list->begin()) を実行してから DispatchEvent を呼ぶ（現在実行中のハンドラ自身の破棄では OnHandlerDestroyed を発火させないため先に外す）",
+        "実行中に list に残っている別ハンドラが破棄されると ~EventHandler() が dispatchers_ を pop しながら dispatcher->OnHandlerDestroyed(this) を呼び、std::ranges::find で handler_list_ から削除する",
+        "EventDispatcherDelegate::DispatchEventToTarget では old_event = current_event_; current_event_ = nullptr; とリセットし、ProcessEvent 後に !dispatcher.delegate_destroyed() の場合のみ old_event を復元する",
+        "一方 EventDispatcher::DispatchEvent では old_event = delegate_->current_event_; delegate_->current_event_ = event; handler->OnEvent(event); の後に delegate_ が生存していれば復元し、破棄済みかつ event->cancelable() なら event->StopPropagation() を呼ぶ"
+      ]
+    },
+    {
+      "id": "Q17",
+      "difficulty": "ultra",
+      "category": "polymorphism",
+      "title": "ScopedTargetHandler による target_handler_ の一時差し替えと再入破棄",
+      "prompt": "ui/events/scoped_target_handler.cc を調査し、(1) コンストラクタとデストラクタでの target_handler_ の操作と検証マクロ、(2) OnEvent(Event*) 内で original_handler_ と new_handler_ が呼ばれる正確な順序、(3) 途中の weak_this チェックと event->stopped_propagation() チェックそれぞれの理由、(4) GetLogContext() の戻り値を答えてください。",
+      "files": [
+        "ui/events/scoped_target_handler.cc"
+      ],
+      "rubric": [
+        "コンストラクタで original_handler_ = target_->SetTargetHandler(this)",
+        "デストラクタで EventHandler* handler = target_->SetTargetHandler(original_handler_); を行い CHECK_EQ(this, handler, base::NotFatalUntil::M163)",
+        "OnEvent では original_handler_ が非 null ならまず original_handler_->OnEvent(event) を呼び、その後 new_handler_->OnEvent(event) を呼ぶ",
+        "original_handler_->OnEvent 前に weak_factory_.GetWeakPtr() を取得し、呼び出し後 !weak_this なら return（original_handler_ が ScopedTargetHandler を破棄した場合の UAF 防止）",
+        "stopped_propagation() チェックは DragDrop 開始時などのネストされたイベントループ対策。GetLogContext() は \"ScopedTargetHandler\""
+      ]
+    },
+    {
+      "id": "Q18",
+      "difficulty": "ultra",
+      "category": "overloading",
+      "title": "base::FunctionRef の C++20 Concept 制約とオーバーロード分離設計",
+      "prompt": "base/functional/function_ref.h を調査し、(1) kCompatibleFunctor が課す2つの制約と absl::FunctionRef との具体的な挙動の違い（例を挙げて）、(2) テンプレートコンストラクタ FunctionRef(const Functor&) の requires 節から FunctionRef と absl::FunctionRef のインスタンスを除外している理由、(3) 別途 FunctionRef(Func* func) の関数ポインタ専用オーバーロードが存在する理由、(4) デフォルトコンストラクタとコピー代入演算子の状態を答えてください。",
+      "files": [
+        "base/functional/function_ref.h"
+      ],
+      "rubric": [
+        "kCompatibleFunctor: std::convertible_to<ExtractReturnType<RunType>, R> && std::same_as<ExtractArgs<RunType>, TypeList<Args...>>",
+        "absl::FunctionRef は戻り値型の暗黙破棄（例: int を返すラムダを void() に渡す）を許すが、base::FunctionRef は戻り値破棄を許さずコンパイルエラーにし、引数型は完全一致を要求する",
+        "!is_instantiation<std::decay_t<Functor>, FunctionRef> と !is_instantiation<std::decay_t<Functor>, absl::FunctionRef> により、同シグネチャ時のコピーコンストラクタ選択と異シグネチャ FunctionRef からの誤バインド（寿命バグの温床）を防ぐ",
+        "FunctionRef(Func* func) オーバーロードは、関数ポインタは指す先が静的寿命で dangling しないため LIFETIME_BOUND 警告から除外する目的",
+        "FunctionRef() = delete;（null 状態なし）、FunctionRef& operator=(const FunctionRef&) = delete;（寿命バグ低減）、コピーコンストラクタは = default"
+      ]
+    },
+    {
+      "id": "Q19",
+      "difficulty": "ultra",
+      "category": "overloading",
+      "title": "WeakPtrFactory と RepeatingCallback における C++20 requires オーバーロード",
+      "prompt": "base/memory/weak_ptr.h（430〜495行付近）と base/functional/callback.h（400〜445行付近）を調査し、(1) WeakPtrFactory<T> における GetWeakPtr() 2種と GetMutableWeakPtr() の const 修飾・戻り値型・requires 制約の違い、(2) InvalidateWeakPtrs() と InvalidateWeakPtrsAndDoom() の違い、(3) RepeatingCallback の DoNothingCallbackTag 変換コンストラクタに付いている requires 制約と NullCallbackTag 版との違いを答えてください。",
+      "files": [
+        "base/memory/weak_ptr.h",
+        "base/functional/callback.h"
+      ],
+      "rubric": [
+        "GetWeakPtr() const -> WeakPtr<const T>（制約なし）、GetWeakPtr() 非const -> WeakPtr<T>（requires(!std::is_const_v<T>)）、GetMutableWeakPtr() const -> WeakPtr<T>（requires(!std::is_const_v<T>)）",
+        "InvalidateWeakPtrs() は weak_reference_owner_.Invalidate() のみで再利用可能。InvalidateWeakPtrsAndDoom() は InvalidateAndDoom() かつ ptr_ = 0 にして以後 GetWeakPtr 不可（より効率的）",
+        "WeakPtrFactory<T> は CRUBIT_NEVER_BITWISE_RELOCATABLE が付いている",
+        "RepeatingCallback(internal::DoNothingCallbackTag) および WithSignature 版と operator= には requires(std::is_void_v<R>) が付いている",
+        "NullCallbackTag 版は戻り値型 R が非 void でも使えるため requires(std::is_void_v<R>) はない"
+      ]
+    },
+    {
+      "id": "Q20",
+      "difficulty": "ultra",
+      "category": "overloading",
+      "title": "IPC/Mojo/Events を跨ぐ多重継承・Traits 特殊化・if constexpr 変換の総合解析",
+      "prompt": "ipc/ipc_channel_proxy.h、ui/events/event_target.h、mojo/public/cpp/bindings/lib/serialization_forward.h の3ファイルを調査し、(1) IPC::ChannelProxy::Context が継承する2つの基底クラスと friend 宣言、(2) ui/events/event_target.h で base 名前空間に特殊化されている Traits テンプレートとその AddObserver/RemoveObserver 実装、(3) mojo::internal::Serialize と Deserialize の if constexpr 分岐（IsStdOptional, IsOptionalAsPointer, DefaultConstruct::Tag の使われ方）の非対称な点を答えてください。",
+      "files": [
+        "ipc/ipc_channel_proxy.h",
+        "ui/events/event_target.h",
+        "mojo/public/cpp/bindings/lib/serialization_forward.h"
+      ],
+      "rubric": [
+        "IPC::ChannelProxy::Context は public base::RefCountedThreadSafe<Context> と public Listener を多重継承し、friend class base::RefCountedThreadSafe<Context>;（および private に friend class ChannelProxy;）を持つ",
+        "base::ScopedObservationTraits<ui::EventTarget, ui::EventHandler> の完全特殊化があり、AddObserver は source->AddPreTargetHandler(observer)、RemoveObserver は source->RemovePreTargetHandler(observer) を呼ぶ",
+        "mojo::internal::Serialize は IsStdOptional と IsOptionalAsPointer の両方を if constexpr で分岐し、空なら return、非空なら中身に対して再帰呼び出し、それ以外は Serializer<MojomType, std::remove_reference_t<InputUserType>>::Serialize を呼ぶ",
+        "mojo::internal::Deserialize は IsStdOptional のみ分岐し（IsOptionalAsPointer 分岐がない！）、!input なら *output = std::nullopt; return true;、!*output なら std::is_constructible_v<value_type, mojo::DefaultConstruct::Tag> を if constexpr で判定して DefaultConstructTag() 付きまたはデフォルト emplace し再帰呼び出し",
+        "非 optional の Deserialize は Serializer<MojomType, InputUserType>::Deserialize（remove_reference_t なし）を呼ぶ"
+      ]
+    }
+  ]
+}

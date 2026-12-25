@@ -1,0 +1,143 @@
+diff --git a/engine/src/kernels/cuda/kv_stream.cu b/engine/src/kernels/cuda/kv_stream.cu
+index de1ff2d95..3f7900267 100644
+--- a/engine/src/kernels/cuda/kv_stream.cu
++++ b/engine/src/kernels/cuda/kv_stream.cu
+@@ -64,15 +64,24 @@ Runs runs_of(const QsaAttnPools& slots, const KvHostPools& host, int fmt, const
+     return r;
+ }
+ 
+-// Block-wide exclusive prefix sum of one int per thread (RT threads); `total` is the sum over the block.
+-__device__ int block_scan(int v, int* warp_sums, int& total) {
++__device__ __forceinline__ uint4 ld_nc_u4(const uint4* p) {
++#if defined(__CUDA_ARCH__)
++    uint4 r;
++    asm volatile("ld.global.nc.v4.u32 {%0, %1, %2, %3}, [%4];"
++                 : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w)
++                 : "l"(p));
++    return r;
++#else
++    return *p;
++#endif
++}
++
++// Warp-ballot + popc exclusive prefix sum of 1 bit per thread (RT = 1024 threads); `total` is block sum.
++__device__ __forceinline__ int block_scan_bool(bool cand, int* warp_sums, int& total) {
+     const int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+-    int x = v;
+-    for (int o = 1; o < 32; o <<= 1) {
+-        const int y = __shfl_up_sync(0xffffffffu, x, o);
+-        if (lane >= o) x += y;
+-    }
+-    if (lane == 31) warp_sums[w] = x;
++    const unsigned mask = __ballot_sync(0xffffffffu, cand);
++    const int warp_excl = __popc(mask & ((1u << lane) - 1u));
++    if (lane == 0) warp_sums[w] = __popc(mask);
+     __syncthreads();
+     if (w == 0) {
+         int t = warp_sums[lane];
+@@ -84,7 +93,7 @@ __device__ int block_scan(int v, int* warp_sums, int& total) {
+     }
+     __syncthreads();
+     total = warp_sums[31];
+-    const int excl = x - v + (w > 0 ? warp_sums[w - 1] : 0);
++    const int excl = warp_excl + (w > 0 ? warp_sums[w - 1] : 0);
+     __syncthreads();
+     return excl;
+ }
+@@ -128,14 +137,17 @@ __device__ __forceinline__ void resolve_body(KvStreamMap m, const int32_t* __res
+     const int need = s_nmiss, n = (int) m.n_slots;
+     const int cap_need = need < n ? need : n;
+     int hand = m.ctl[1], got = 0;
+-    for (int scanned = 0; got < cap_need && scanned < 3 * n; scanned += RT) {
+-        const int j = (int) (((long long) hand + threadIdx.x) % n);
+-        const bool mine = m.slot_stamp[j] == epoch;
+-        const bool cand = !mine && (m.slot_block[j] < 0 || m.slot_ref[j] == 0);
++    const int span = n < RT ? n : RT;
++    for (int scanned = 0; n > 0 && got < cap_need && scanned < 3 * n; scanned += span) {
++        const bool valid = (int) threadIdx.x < span;
++        int j = valid ? (hand + (int) threadIdx.x) : 0;
++        if (valid && j >= n) j -= n;
++        const bool mine = valid && (m.slot_stamp[j] == epoch);
++        const bool cand = valid && !mine && (m.slot_block[j] < 0 || m.slot_ref[j] == 0);
+         int total = 0;
+-        const int rank = block_scan(cand ? 1 : 0, warp_sums, total);
++        const int rank = block_scan_bool(cand, warp_sums, total);
+         const int want = cap_need - got;
+-        if (threadIdx.x == 0) s_cut = RT;
++        if (threadIdx.x == 0) s_cut = span;
+         __syncthreads();
+         if (cand && rank == want - 1) s_cut = threadIdx.x + 1;   // the hand stops just past the last slot taken
+         __syncthreads();
+@@ -143,11 +155,12 @@ __device__ __forceinline__ void resolve_body(KvStreamMap m, const int32_t* __res
+         if (cand && rank < want) {
+             m.miss_slot[got + rank] = j;
+             m.slot_stamp[j] = epoch;   // taken: a sweep that wraps around must not take it twice
+-        } else if (threadIdx.x < cut && !mine) {
++        } else if (valid && (int) threadIdx.x < cut && !mine) {
+             m.slot_ref[j] = 0;
+         }
+         got += total < want ? total : want;
+-        hand = (int) (((long long) hand + cut) % n);
++        hand += cut;
++        if (n > 0 && hand >= n) hand -= n;
+         __syncthreads();
+     }
+     // 3. re-point the table; the copy kernel fills the slots
+@@ -224,7 +237,7 @@ __global__ void copy_groups_kernel(KvCopyGroups cg) {
+         for (int a = 0; a < r.n; ++a) {
+             const uint4* src = reinterpret_cast<const uint4*>(r.src[a] + b * r.len[a]);
+             uint4* dst = reinterpret_cast<uint4*>(r.dst[a] + sl * r.len[a]);
+-            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = src[i];
++            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = ld_nc_u4(src + i);
+         }
+     }
+ }
+@@ -237,7 +250,7 @@ __global__ void copy_kernel(KvStreamMap m, Runs r) {
+         for (int a = 0; a < r.n; ++a) {
+             const uint4* src = reinterpret_cast<const uint4*>(r.src[a] + b * r.len[a]);
+             uint4* dst = reinterpret_cast<uint4*>(r.dst[a] + sl * r.len[a]);
+-            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = src[i];
++            for (int i = threadIdx.x; i < r.len[a] / 16; i += blockDim.x) dst[i] = ld_nc_u4(src + i);
+         }
+     }
+ }
+@@ -512,15 +525,17 @@ __device__ __forceinline__ void resolve_body_fast(KvStreamMap m, const int32_t*
+     const int n = (int) m.n_slots;
+     const int cap_need = need < n ? need : n;
+     int hand = m.ctl[1], got = 0;
+-    for (int scanned = 0; got < cap_need && scanned < 3 * n; scanned += RT) {
+-        int j = hand + (int) threadIdx.x;
+-        if (j >= n) j -= n;
+-        const bool mine = m.slot_stamp[j] == epoch;
+-        const bool cand = !mine && (m.slot_block[j] < 0 || m.slot_ref[j] == 0);
++    const int span = n < RT ? n : RT;
++    for (int scanned = 0; n > 0 && got < cap_need && scanned < 3 * n; scanned += span) {
++        const bool valid = (int) threadIdx.x < span;
++        int j = valid ? (hand + (int) threadIdx.x) : 0;
++        if (valid && j >= n) j -= n;
++        const bool mine = valid && (m.slot_stamp[j] == epoch);
++        const bool cand = valid && !mine && (m.slot_block[j] < 0 || m.slot_ref[j] == 0);
+         int total = 0;
+-        const int rank = block_scan(cand ? 1 : 0, warp_sums, total);
++        const int rank = block_scan_bool(cand, warp_sums, total);
+         const int want = cap_need - got;
+-        if (threadIdx.x == 0) s_cut = RT;
++        if (threadIdx.x == 0) s_cut = span;
+         __syncthreads();
+         if (cand && rank == want - 1) s_cut = threadIdx.x + 1;
+         __syncthreads();
+@@ -528,12 +543,12 @@ __device__ __forceinline__ void resolve_body_fast(KvStreamMap m, const int32_t*
+         if (cand && rank < want) {
+             m.miss_slot[got + rank] = j;
+             m.slot_stamp[j] = epoch;
+-        } else if (threadIdx.x < cut && !mine) {
++        } else if (valid && (int) threadIdx.x < cut && !mine) {
+             m.slot_ref[j] = 0;
+         }
+         got += total < want ? total : want;
+         hand += cut;
+-        if (hand >= n) hand -= n;
++        if (n > 0 && hand >= n) hand -= n;
+         __syncthreads();
+     }
+ 

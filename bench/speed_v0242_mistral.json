@@ -1,0 +1,176 @@
+{
+  "model": "nemochonk-nano-95b-mxfp4",
+  "base_url": "http://127.0.0.1:18080/v1",
+  "results": [
+    {
+      "id": "short_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 71,
+      "prompt_tokens": 45,
+      "completion_tokens": 177,
+      "ttft_s": 1.5038,
+      "gen_s": 2.9096,
+      "total_s": 4.4134,
+      "prefill_tps": 31.2,
+      "decode_tps": 60.8,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 45,
+        "prompt_ms": 1442.19,
+        "prompt_per_second": 31.2024,
+        "predicted_n": 176,
+        "predicted_ms": 2894.56,
+        "predicted_per_second": 60.8037,
+        "vram_hit_pct": 74.9039,
+        "mtp_accept_pct": 34.7619
+      },
+      "usage": {
+        "prompt_tokens": 45,
+        "completion_tokens": 177,
+        "total_tokens": 222,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "output_preview": "以下は3点の利点です。\n\n1. **オーバーロード解決の明確化**: `requires`節でコンテナ要件（`begin/end`、`value_type`等）を表現でき、STLコンテナ向けの最適化関数と汎用関数を曖昧さなく使い分けられます。\n\n2. **エラーメッセージの改善**: 概念を満たさない型を渡した際に、テンプレート展開の深いエラーではなく「Concept `Container` not satisfied」という分かりやすい診断が出ます。\n\n3. **APIの自",
+      "reasoning_len": 0
+    },
+    {
+      "id": "code_lru",
+      "error": null,
+      "finish_reason": "length",
+      "prompt_chars": 141,
+      "prompt_tokens": 75,
+      "completion_tokens": 512,
+      "ttft_s": 0.4589,
+      "gen_s": 5.4543,
+      "total_s": 5.9133,
+      "prefill_tps": 166.24,
+      "decode_tps": 93.87,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 75,
+        "prompt_ms": 451.147,
+        "prompt_per_second": 166.243,
+        "predicted_n": 511,
+        "predicted_ms": 5443.49,
+        "predicted_per_second": 93.8736,
+        "vram_hit_pct": 74.0736,
+        "mtp_accept_pct": 78.6432
+      },
+      "usage": {
+        "prompt_tokens": 75,
+        "completion_tokens": 512,
+        "total_tokens": 587,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "output_preview": "```cpp\n#include <list>\n#include <mutex>\n#include <stdexcept>\n#include <unordered_map>\n#include <utility>\n\ntemplate <typename K, typename V>\nclass LRUCache {\npublic:\n    explicit LRUCache(std::size_t capacity)\n        : capacity_(capacity) {",
+      "reasoning_len": 0
+    },
+    {
+      "id": "prefill_4k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 11394,
+      "prompt_tokens": 6989,
+      "completion_tokens": 177,
+      "ttft_s": 3.6279,
+      "gen_s": 2.2942,
+      "total_s": 5.9221,
+      "prefill_tps": 1934.37,
+      "decode_tps": 77.08,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 6989,
+        "prompt_ms": 3613.07,
+        "prompt_per_second": 1934.37,
+        "predicted_n": 176,
+        "predicted_ms": 2283.45,
+        "predicted_per_second": 77.0763,
+        "vram_hit_pct": 69.3199,
+        "mtp_accept_pct": 65.5844
+      },
+      "usage": {
+        "prompt_tokens": 6989,
+        "completion_tokens": 177,
+        "total_tokens": 7166,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "output_preview": "1. **ISR内では動的確保・ブロッキング同期を避ける**：固定長リングバッファやロックフリーSPSCキューへイベントを積み、ISR終了後に遅延プロシージャや高優先度ワーカースレッドを起動する。\n\n2. **優先度逆転を防ぐ**：低優先度タスクがミューテックスを保持中に中優先度タスクがCPUを占有しないよう、優先度継承プロトコルまたは優先度天井プロトコルでブロッキング時間の上界を保証する。\n\n3. **キャッシュライン境界の偽共有を避ける**：スレッドローカルカウンタを64",
+      "reasoning_len": 0
+    },
+    {
+      "id": "prefill_16k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 45382,
+      "prompt_tokens": 27820,
+      "completion_tokens": 107,
+      "ttft_s": 14.5401,
+      "gen_s": 1.1681,
+      "total_s": 15.7082,
+      "prefill_tps": 1921.46,
+      "decode_tps": 89.37,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 27820,
+        "prompt_ms": 14478.6,
+        "prompt_per_second": 1921.46,
+        "predicted_n": 106,
+        "predicted_ms": 1186.1,
+        "predicted_per_second": 89.3685,
+        "vram_hit_pct": 79.0992,
+        "mtp_accept_pct": 61.4583
+      },
+      "usage": {
+        "prompt_tokens": 27820,
+        "completion_tokens": 107,
+        "total_tokens": 27927,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "output_preview": "偽共有対策は、スレッドローカルカウンタを64バイト境界に整列させ、集計時のみアトミックロードやrelaxed加算で帯域競合を抑えることです。優先度逆転対策は、低優先度タスクがミューテックスを保持中に中優先度タスクがCPUを占有する状況を、優先度継承または優先度天井プロトコルでブロッキング時間の上界を保証して防ぐことです。",
+      "reasoning_len": 0
+    },
+    {
+      "id": "prefill_64k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 169981,
+      "prompt_tokens": 104208,
+      "completion_tokens": 56,
+      "ttft_s": 57.8245,
+      "gen_s": 0.8365,
+      "total_s": 58.661,
+      "prefill_tps": 1805.64,
+      "decode_tps": 66.37,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 104208,
+        "prompt_ms": 57712.6,
+        "prompt_per_second": 1805.64,
+        "predicted_n": 55,
+        "predicted_ms": 828.649,
+        "predicted_per_second": 66.3731,
+        "vram_hit_pct": 71.4537,
+        "mtp_accept_pct": 48.2759
+      },
+      "usage": {
+        "prompt_tokens": 104208,
+        "completion_tokens": 56,
+        "total_tokens": 104264,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "output_preview": "避けるべき操作: 動的なヒープ確保とブロッキング同期（ミューテックス取得・待機など）。\n優先度逆転対策のプロトコル: 優先度継承プロトコルと優先度天井プロトコル。",
+      "reasoning_len": 0
+    }
+  ]
+}

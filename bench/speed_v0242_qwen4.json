@@ -1,0 +1,166 @@
+{
+  "model": "qwen4-35b-a3b-ud-q6_k_xl",
+  "base_url": "http://127.0.0.1:18080/v1",
+  "results": [
+    {
+      "id": "short_ja",
+      "error": null,
+      "finish_reason": "length",
+      "prompt_chars": 71,
+      "prompt_tokens": 60,
+      "completion_tokens": 256,
+      "ttft_s": 0.3691,
+      "gen_s": 1.4362,
+      "total_s": 1.8053,
+      "prefill_tps": 179.9,
+      "decode_tps": 176.6,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 60,
+        "prompt_ms": 333.6,
+        "prompt_per_token_ms": 5.56,
+        "prompt_per_second": 179.9,
+        "predicted_n": 256,
+        "predicted_ms": 1449.6,
+        "predicted_per_token_ms": 5.662,
+        "predicted_per_second": 176.6,
+        "draft_n": 222,
+        "draft_n_accepted": 155
+      },
+      "usage": {
+        "prompt_tokens": 60,
+        "completion_tokens": 256,
+        "total_tokens": 316,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "# C++20 Concepts + requires による STLコンテナ識別の利点\n\n## 利点3点\n\n### 1. オーバーロード解決のコンパイル時選択（SFINAE排除）\n\n```cpp\n#include <concepts>\n#include <vector>\n#include <string>\n\n// STLコンテナ用\ntemplate<std::ranges::range Container>\nvoid process(const Container& c) ",
+      "reasoning_len": 0
+    },
+    {
+      "id": "code_lru",
+      "error": null,
+      "finish_reason": "length",
+      "prompt_chars": 141,
+      "prompt_tokens": 91,
+      "completion_tokens": 512,
+      "ttft_s": 0.2635,
+      "gen_s": 2.0125,
+      "total_s": 2.276,
+      "prefill_tps": 373.3,
+      "decode_tps": 253.5,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 91,
+        "prompt_ms": 243.8,
+        "prompt_per_token_ms": 2.679,
+        "prompt_per_second": 373.3,
+        "predicted_n": 512,
+        "predicted_ms": 2020.1,
+        "predicted_per_token_ms": 3.946,
+        "predicted_per_second": 253.5,
+        "draft_n": 466,
+        "draft_n_accepted": 348
+      },
+      "usage": {
+        "prompt_tokens": 91,
+        "completion_tokens": 512,
+        "total_tokens": 603,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "# スレッドセーフなLRUキャッシュ（C++20）\n\n```cpp\n#include <list>\n#include <unordered_map>\n#include <optional>\n#include <mutex>\n#include <shared_mutex>\n#include <cstddef>\n#include <utility>\n\ntemplate <typename K, typename V>\nclass LRUCache {\n    static_ass",
+      "reasoning_len": 0
+    },
+    {
+      "id": "prefill_4k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 11394,
+      "prompt_tokens": 6461,
+      "completion_tokens": 209,
+      "ttft_s": 1.2978,
+      "gen_s": 1.208,
+      "total_s": 2.5058,
+      "prefill_tps": 5107.1,
+      "decode_tps": 171.4,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 6461,
+        "prompt_ms": 1265.1,
+        "prompt_per_token_ms": 0.196,
+        "prompt_per_second": 5107.1,
+        "predicted_n": 209,
+        "predicted_ms": 1219.6,
+        "predicted_per_token_ms": 5.835,
+        "predicted_per_second": 171.4,
+        "draft_n": 188,
+        "draft_n_accepted": 107
+      },
+      "usage": {
+        "prompt_tokens": 6461,
+        "completion_tokens": 209,
+        "total_tokens": 6670,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "ご提示いただいた技術解説メモ（同一テキストの反復）に基づき、割り込みハンドラ（ISR）からワーカースレッドへ安全にイベントを渡すための設計上の注意点を3点に要約します。\n\n1.  **ISR内でのリソース確保と同期の禁止**\n    動的なヒープ確保やブロッキングを伴う同期処理は行わず、固定長リングバッファまたはロックフリーSPSCキューへイベントを積むようにする。\n2.  **処理の遅延実行（Deferred Processing）**\n    割り込み発生直後に重い処理を",
+      "reasoning_len": 0
+    },
+    {
+      "id": "prefill_16k_ja",
+      "error": null,
+      "finish_reason": "stop",
+      "prompt_chars": 45382,
+      "prompt_tokens": 25658,
+      "completion_tokens": 172,
+      "ttft_s": 3.5345,
+      "gen_s": 0.9305,
+      "total_s": 4.4651,
+      "prefill_tps": 7309.6,
+      "decode_tps": 182.8,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 25658,
+        "prompt_ms": 3510.2,
+        "prompt_per_token_ms": 0.137,
+        "prompt_per_second": 7309.6,
+        "predicted_n": 172,
+        "predicted_ms": 940.8,
+        "predicted_per_token_ms": 5.47,
+        "predicted_per_second": 182.8,
+        "draft_n": 164,
+        "draft_n_accepted": 89
+      },
+      "usage": {
+        "prompt_tokens": 25658,
+        "completion_tokens": 172,
+        "total_tokens": 25830,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        },
+        "service_tier": "standard"
+      },
+      "output_preview": "**偽共有対策：**\nスレッドローカルなカウンタを64バイト境界に整列させ、キャッシュラインをまたいで別スレッドの書き込みが同一ラインを無効化されることを防ぐ。集計時にのみアトミック操作を用いることで、通常時のキャッシュライン所有権の激しい移動を回避する。\n\n**優先度逆転対策：**\n低優先度タスクがミューテックス保持中に中優先度タスクがCPUを占有し、本来の高優先度タスクが待たされる状況を解消する。優先度継承プロトコルではミューテックス保持者の優先度を一時的に引き上げ、優先",
+      "reasoning_len": 0
+    }
+  ]
+}

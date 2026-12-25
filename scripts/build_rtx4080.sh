@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Build Strata v0.2.34 engine natively for RTX 4080 (sm_89) + Intel Raptor Lake (i9-14900KF)
+# Build Strata v0.2.42 engine natively for RTX 4080 (sm_89) + Intel Raptor Lake (i9-14900KF)
 # Usage:
 #   bash scripts/build_rtx4080.sh [--apply-patch] [--pgo-gen <dir> | --pgo-use <dir>]
 # Key env vars:
 #   STRATA_GEOMETRY       : q4_lite (default) | flash_next
-#   STRATA_BUILD_DIR      : override output dir (default: build/rtx4080-v0234-<geometry>)
-#   STRATA_PATCH_FILE     : override patch (default: patches/v0.2.21-pe-guided-pool.patch)
+#   STRATA_BUILD_DIR      : override output dir (default: build/rtx4080-v0242-<geometry>)
+#   STRATA_PATCH_FILE     : override patch (default: patches/v0.2.42-rtx4080-q4lite-turbo.patch)
 #   STRATA_ENABLE_RUST    : 0 (default) | 1 (opt-in only when CMake integrates STRATA_RAPTORLAKE_RS_LIB)
 #   STRATA_CUDA_FAST_MATH : 0 (default, safe) | 1
 #   STRATA_BUILD_JOBS     : parallel build jobs (default: nproc)
-#   STRATA_EXPECT_TAG     : expected Strata git tag (default: v0.2.34); STRATA_STRICT_TAG=1 fails on mismatch
+#   STRATA_EXPECT_TAG     : expected Strata git tag (default: v0.2.42); STRATA_STRICT_TAG=1 fails on mismatch
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_DIR="${STRATA_SRC_DIR:-${ROOT_DIR}/src/Strata}"
 GEOMETRY="${STRATA_GEOMETRY:-q4_lite}"
-BUILD_DIR="${STRATA_BUILD_DIR:-${ROOT_DIR}/build/rtx4080-v0234-${GEOMETRY}}"
-PATCH_FILE="${STRATA_PATCH_FILE:-${ROOT_DIR}/patches/v0.2.21-pe-guided-pool.patch}"
+BUILD_DIR="${STRATA_BUILD_DIR:-${ROOT_DIR}/build/rtx4080-v0242-${GEOMETRY}}"
+PATCH_FILE="${STRATA_PATCH_FILE:-${ROOT_DIR}/patches/v0.2.42-rtx4080-q4lite-turbo.patch}"
 RUST_DIR="${STRATA_RUST_DIR:-${ROOT_DIR}/rust/strata_raptorlake_rs}"
 ENABLE_RUST="${STRATA_ENABLE_RUST:-0}"
 CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.8}"
@@ -25,7 +25,7 @@ PGO_USE_DIR="${STRATA_PGO_USE_DIR:-}"
 # Keep global --use_fast_math OFF by default to preserve FP8 NaN guards and long-context softmax/GDN stability.
 CUDA_FAST_MATH="${STRATA_CUDA_FAST_MATH:-0}"
 BUILD_JOBS="${STRATA_BUILD_JOBS:-$(nproc)}"
-EXPECT_TAG="${STRATA_EXPECT_TAG:-v0.2.34}"
+EXPECT_TAG="${STRATA_EXPECT_TAG:-v0.2.42}"
 STRICT_TAG="${STRATA_STRICT_TAG:-0}"
 APPLY_PATCH=0
 
@@ -112,8 +112,8 @@ fi
 
 RUST_LIB=""
 if [[ "$ENABLE_RUST" == "1" ]]; then
-  if [[ ! -d "$RUST_DIR" ]] || [[ ! -d "${RUST_DIR}/src" ]]; then
-    echo "ERROR: STRATA_ENABLE_RUST=1 but Rust source directory (${RUST_DIR}/src) not found (uncommitted/missing)." >&2
+  if [[ ! -d "$RUST_DIR" ]]; then
+    echo "ERROR: STRATA_ENABLE_RUST=1 but Rust directory not found: $RUST_DIR" >&2
     exit 1
   fi
   if ! grep -rq "STRATA_RAPTORLAKE_RS_LIB" "${REPO_DIR}/engine/CMakeLists.txt" "${REPO_DIR}/engine/cmake" 2>/dev/null; then

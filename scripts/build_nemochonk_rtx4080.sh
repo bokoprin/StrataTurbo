@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_DIR="${STRATA_SRC_DIR:-${ROOT_DIR}/src/Strata}"
 BUILD_DIR="${STRATA_NEMOCHONK_BUILD_DIR:-${ROOT_DIR}/build/rtx4080-nemochonk}"
-PATCH_FILE="${STRATA_NEMOCHONK_PATCH:-${ROOT_DIR}/patches/v0.2.35-nemochonk-rtx4080-turbo.patch}"
+PATCH_FILE="${STRATA_NEMOCHONK_PATCH:-${ROOT_DIR}/patches/v0.2.42-nemochonk-rtx4080-turbo.patch}"
 CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.8}"
 BUILD_JOBS="${STRATA_BUILD_JOBS:-$(nproc)}"
 ENABLE_LTO="${STRATA_LTO:-0}"
@@ -30,13 +30,13 @@ export PATH="${CUDA_HOME}/bin:${PATH}"
 export LD_LIBRARY_PATH="${CUDA_HOME}/lib64:${LD_LIBRARY_PATH:-}"
 
 if [[ ! -d "${REPO_DIR}/engine/src/nemochonk" ]]; then
-  echo "ERROR: engine/src/nemochonk not found in ${REPO_DIR}. Checkout Strata v0.2.35+ first." >&2
+  echo "ERROR: engine/src/nemochonk not found in ${REPO_DIR}. Checkout Strata v0.2.42+ first." >&2
   exit 1
 fi
 
 SRC_DESC="$(git -C "$REPO_DIR" describe --tags --always --dirty 2>/dev/null || echo unknown)"
 SRC_SHA="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-EXPECT_TAG="${STRATA_NEMOCHONK_EXPECT_TAG:-v0.2.35}"
+EXPECT_TAG="${STRATA_NEMOCHONK_EXPECT_TAG:-v0.2.42}"
 echo "[StrataTurbo] Building strata-nemochonk from ${REPO_DIR} (${SRC_DESC}, ${SRC_SHA})"
 if [[ -n "$EXPECT_TAG" && "$SRC_DESC" != "${EXPECT_TAG}"* ]]; then
   echo "[StrataTurbo] NOTE: source (${SRC_DESC}) differs from expected tag (${EXPECT_TAG})." >&2
