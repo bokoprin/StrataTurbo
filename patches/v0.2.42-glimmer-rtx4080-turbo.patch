@@ -1,14 +1,142 @@
+diff --git a/engine/src/glimmer/glimmer_cpu_selector.hpp b/engine/src/glimmer/glimmer_cpu_selector.hpp
+index 68ab7459d..cdfd9d8df 100644
+--- a/engine/src/glimmer/glimmer_cpu_selector.hpp
++++ b/engine/src/glimmer/glimmer_cpu_selector.hpp
+@@ -14,6 +14,9 @@
+ #include <cstring>
+ #include <limits>
+ #include <vector>
++#if defined(__AVX2__) && defined(__FMA__)
++#include <immintrin.h>
++#endif
+ 
+ namespace strata::glimmer {
+ 
+@@ -39,6 +42,42 @@ inline float cpu_dflash_bilinear_dot32(
+     const float* gate_row,
+     int rank) noexcept {
+     if (!pred_row || !succ_row || !gate_row || rank <= 0) return 0.0f;
++#if defined(__AVX2__) && defined(__FMA__)
++    if ((rank & 31) == 0) {
++        __m256 v0 = _mm256_setzero_ps();
++        __m256 v1 = _mm256_setzero_ps();
++        __m256 v2 = _mm256_setzero_ps();
++        __m256 v3 = _mm256_setzero_ps();
++        for (int k = 0; k < rank; k += 32) {
++            auto load_bf16_8 = [](const uint16_t* p) -> __m256 {
++                __m128i h = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
++                __m256i i32 = _mm256_slli_epi32(_mm256_cvtepu16_epi32(h), 16);
++                return _mm256_castsi256_ps(i32);
++            };
++            __m256 a0 = _mm256_mul_ps(load_bf16_8(pred_row + k + 0),  _mm256_loadu_ps(gate_row + k + 0));
++            __m256 b0 = load_bf16_8(succ_row + k + 0);
++            v0 = _mm256_fmadd_ps(a0, b0, v0);
++            __m256 a1 = _mm256_mul_ps(load_bf16_8(pred_row + k + 8),  _mm256_loadu_ps(gate_row + k + 8));
++            __m256 b1 = load_bf16_8(succ_row + k + 8);
++            v1 = _mm256_fmadd_ps(a1, b1, v1);
++            __m256 a2 = _mm256_mul_ps(load_bf16_8(pred_row + k + 16), _mm256_loadu_ps(gate_row + k + 16));
++            __m256 b2 = load_bf16_8(succ_row + k + 16);
++            v2 = _mm256_fmadd_ps(a2, b2, v2);
++            __m256 a3 = _mm256_mul_ps(load_bf16_8(pred_row + k + 24), _mm256_loadu_ps(gate_row + k + 24));
++            __m256 b3 = load_bf16_8(succ_row + k + 24);
++            v3 = _mm256_fmadd_ps(a3, b3, v3);
++        }
++        // Preserves original CPU 32-lane FMA accumulation order and XOR-butterfly reduction
++        v0 = _mm256_add_ps(v0, v2);
++        v1 = _mm256_add_ps(v1, v3);
++        v0 = _mm256_add_ps(v0, v1);
++        float tmp[8];
++        _mm256_storeu_ps(tmp, v0);
++        tmp[0] += tmp[4]; tmp[1] += tmp[5]; tmp[2] += tmp[6]; tmp[3] += tmp[7];
++        tmp[0] += tmp[2]; tmp[1] += tmp[3];
++        return tmp[0] + tmp[1];
++    }
++#endif
+     float lane_v[32];
+     for (int l = 0; l < 32; ++l) lane_v[l] = 0.0f;
+     for (int k = 0; k < rank; ++k) {
 diff --git a/engine/src/glimmer/glimmer_engine.cu b/engine/src/glimmer/glimmer_engine.cu
-index 72c7d8706..97a9560ba 100644
+index 72c7d8706..5e397709e 100644
 --- a/engine/src/glimmer/glimmer_engine.cu
 +++ b/engine/src/glimmer/glimmer_engine.cu
-@@ -3427,9 +3427,15 @@ struct GlimmerEngine::Impl {
+@@ -511,11 +511,31 @@ __global__ void k_zero_u32(uint32_t* __restrict__ p) {
+ __global__ void __launch_bounds__(256) k_fp8_amax_reduce(
+     const float* __restrict__ x, int64_t n, uint32_t* __restrict__ d_amax_u32) {
+     const int tid = static_cast<int>(threadIdx.x);
+-    const int64_t stride = static_cast<int64_t>(gridDim.x) * 256;
++    const int64_t n4 = n >> 2;
++    const int64_t stride4 = static_cast<int64_t>(gridDim.x) * 256;
+     float local_max = 0.0f;
+-    for (int64_t i = static_cast<int64_t>(blockIdx.x) * 256 + tid; i < n; i += stride) {
+-        const float v = fabsf(x[i]);
+-        if (isfinite(v) && v > local_max) local_max = v;
++    if ((reinterpret_cast<uintptr_t>(x) & 15u) == 0u) {
++        const auto* x4 = reinterpret_cast<const float4*>(x);
++        for (int64_t i4 = static_cast<int64_t>(blockIdx.x) * 256 + tid; i4 < n4; i4 += stride4) {
++            const float4 v = x4[i4];
++            const float ax = fabsf(v.x), ay = fabsf(v.y), az = fabsf(v.z), aw = fabsf(v.w);
++            if (isfinite(ax) && ax > local_max) local_max = ax;
++            if (isfinite(ay) && ay > local_max) local_max = ay;
++            if (isfinite(az) && az > local_max) local_max = az;
++            if (isfinite(aw) && aw > local_max) local_max = aw;
++        }
++        if (blockIdx.x == 0 && tid == 0) {
++            for (int64_t i = n4 << 2; i < n; ++i) {
++                const float av = fabsf(x[i]);
++                if (isfinite(av) && av > local_max) local_max = av;
++            }
++        }
++    } else {
++        const int64_t stride = static_cast<int64_t>(gridDim.x) * 256;
++        for (int64_t i = static_cast<int64_t>(blockIdx.x) * 256 + tid; i < n; i += stride) {
++            const float v = fabsf(x[i]);
++            if (isfinite(v) && v > local_max) local_max = v;
++        }
+     }
+     const int lane = tid & 31;
+     const int warp = tid >> 5;
+@@ -546,9 +566,29 @@ __global__ void __launch_bounds__(256) k_f32_to_fp8_scaled(
+     const float scale = fmaxf(amax * (1.0f / 440.0f), 1e-6f);
+     const float inv_scale = 1.0f / scale;
+     if (blockIdx.x == 0 && threadIdx.x == 0) *d_act_scale = scale;
+-    const int64_t i = static_cast<int64_t>(blockIdx.x) * 256 + threadIdx.x;
+-    if (i < n) {
+-        out[i] = __nv_fp8_e4m3(in[i] * inv_scale);
++    const int64_t tid_g = static_cast<int64_t>(blockIdx.x) * 256 + threadIdx.x;
++    const bool aligned = ((reinterpret_cast<uintptr_t>(in) & 15u) == 0u) &&
++                         ((reinterpret_cast<uintptr_t>(out) & 3u) == 0u);
++    if (aligned) {
++        const int64_t n4 = n >> 2;
++        if (tid_g < n4) {
++            const float4 v = reinterpret_cast<const float4*>(in)[tid_g];
++            uchar4 o;
++            o.x = static_cast<uint8_t>(__nv_fp8_e4m3(v.x * inv_scale).__x);
++            o.y = static_cast<uint8_t>(__nv_fp8_e4m3(v.y * inv_scale).__x);
++            o.z = static_cast<uint8_t>(__nv_fp8_e4m3(v.z * inv_scale).__x);
++            o.w = static_cast<uint8_t>(__nv_fp8_e4m3(v.w * inv_scale).__x);
++            reinterpret_cast<uchar4*>(out)[tid_g] = o;
++        } else if (tid_g == n4) {
++            for (int64_t i = n4 << 2; i < n; ++i) {
++                out[i] = __nv_fp8_e4m3(in[i] * inv_scale);
++            }
++        }
++    } else {
++        const int64_t stride = static_cast<int64_t>(gridDim.x) * 256;
++        for (int64_t i = tid_g; i < n; i += stride) {
++            out[i] = __nv_fp8_e4m3(in[i] * inv_scale);
++        }
+     }
+ }
+ 
+@@ -3427,9 +3467,17 @@ struct GlimmerEngine::Impl {
              const size_t cond_extra = (model.num_gpus == 1 && model.df_cfg.enabled) ? (384ull << 20) : 0u;
              const size_t reserve = std::max<size_t>(2048ull << 20, total_b / 8u) + cond_extra;
  #else
 +            static const size_t iq_reserve_mib_ov = []() {
-+                const char* v = std::getenv("GLIMMER_IQ_RESERVE_MIB");
-+                return (v && v[0]) ? static_cast<size_t>(std::clamp(std::atoi(v), 64, 2048)) : 0u;
++                int parsed = 0;
++                return parse_env_int_strict(std::getenv("GLIMMER_IQ_RESERVE_MIB"), 64, 2048, parsed)
++                           ? static_cast<size_t>(parsed)
++                           : 0u;
 +            }();
              const size_t reserve = (arch == GlimmerArchClass::Gb10)
                                         ? std::max<size_t>(4096ull << 20, total_b / 10u)
@@ -19,3 +147,262 @@ index 72c7d8706..97a9560ba 100644
  #endif
              budget[d] = (free_b > reserve) ? (free_b - reserve) : 0u;
          }
+@@ -3582,12 +3630,19 @@ struct GlimmerEngine::Impl {
+         }
+     }
+ 
++    struct PrecomputedAmax {
++        const float* input = nullptr;
++        int64_t count = 0;
++        const uint32_t* d_val = nullptr;
++    };
++
+     void project(DeviceWorkspace& w, const GpuMatrix& mat, const float* x_f32, float* y_f32,
+-                 int T, bool reuse_q8_1 = false, bool is_batched_decode = false) {
++                 int T, bool reuse_q8_1 = false, bool is_batched_decode = false,
++                 const PrecomputedAmax* pre_amax = nullptr) {
+         const bool time_this = prof_ops_active && ev_op0 && w.dev == 0 &&
+                                prof_op_cat >= 0 && prof_op_cat < 8 && T == prof_op_t_filter;
+         if (time_this) cudaEventRecord(ev_op0.get(), w.stream);
+-        project_inner(w, mat, x_f32, y_f32, T, reuse_q8_1, is_batched_decode);
++        project_inner(w, mat, x_f32, y_f32, T, reuse_q8_1, is_batched_decode, pre_amax);
+         if (time_this) {
+             cudaEventRecord(ev_op1.get(), w.stream);
+             cudaEventSynchronize(ev_op1.get());
+@@ -3605,7 +3660,8 @@ struct GlimmerEngine::Impl {
+     }
+ 
+     void project_inner(DeviceWorkspace& w, const GpuMatrix& mat, const float* x_f32, float* y_f32,
+-                       int T, bool reuse_q8_1 = false, bool is_batched_decode = false) {
++                       int T, bool reuse_q8_1 = false, bool is_batched_decode = false,
++                       const PrecomputedAmax* pre_amax = nullptr) {
+         if (!reuse_q8_1) {
+             w.q8_1_valid = false;
+             w.x_f16_fmt = ActBufFormat::Invalid;
+@@ -4097,11 +4153,21 @@ struct GlimmerEngine::Impl {
+             auto* a_fp8 = reinterpret_cast<__nv_fp8_e4m3*>(w.x_f16);
+             if (w.x_f16_fmt != ActBufFormat::Fp8) {
+                 const int64_t total_x = static_cast<int64_t>(T) * static_cast<int64_t>(K);
+-                const unsigned red_blks = static_cast<unsigned>(std::min<int64_t>(256, (total_x + 255) / 256));
+-                k_zero_u32<<<1, 1, 0, w.stream>>>(w.d_amax_u32);
+-                k_fp8_amax_reduce<<<red_blks, 256, 0, w.stream>>>(x_f32, total_x, w.d_amax_u32);
+-                k_f32_to_fp8_scaled<<<static_cast<unsigned>((total_x + 255) / 256), 256, 0, w.stream>>>(
+-                    x_f32, a_fp8, total_x, w.d_amax_u32, w.d_act_scale);
++                if (total_x > 0) {
++                    const int64_t n4_x = (total_x + 3) >> 2;
++                    const bool has_pre = (pre_amax != nullptr && pre_amax->input == x_f32 &&
++                                          pre_amax->count == total_x && pre_amax->d_val == w.d_amax_u32);
++                    if (!has_pre) {
++                        const int64_t max_red_blks = static_cast<int64_t>(std::max(1, w.sm_count)) * 8;
++                        const unsigned red_blks = static_cast<unsigned>(std::min<int64_t>(max_red_blks, (n4_x + 255) / 256));
++                        k_zero_u32<<<1, 1, 0, w.stream>>>(w.d_amax_u32);
++                        k_fp8_amax_reduce<<<red_blks, 256, 0, w.stream>>>(x_f32, total_x, w.d_amax_u32);
++                        GLIMMER_CUDA_CHECK(cudaGetLastError());
++                    }
++                    k_f32_to_fp8_scaled<<<static_cast<unsigned>((n4_x + 255) / 256), 256, 0, w.stream>>>(
++                        x_f32, a_fp8, total_x, w.d_amax_u32, w.d_act_scale);
++                    GLIMMER_CUDA_CHECK(cudaGetLastError());
++                }
+                 w.x_f16_fmt = ActBufFormat::Fp8;
+                 w.q8_1_valid = false;
+             }
+@@ -4923,6 +4989,8 @@ struct GlimmerEngine::Impl {
+                 }
+             }
+         }
++        PrecomputedAmax pre_dn_amax{};
++        const PrecomputedAmax* pre_dn_amax_ptr = nullptr;
+         bool reuse_dn = false;
+         if (ffn_fused_done) {
+             reuse_dn = true;
+@@ -4943,13 +5011,29 @@ struct GlimmerEngine::Impl {
+                 w.q8_1_valid = true;
+                 w.x_f16_fmt = ActBufFormat::Invalid;
+                 reuse_dn = true;
++            } else if (T > 64 && use_fp8_prefill && allow_fp8_tc(w) &&
++                       ada_sm89::is_ada_sm89(w.sm_major, w.sm_minor) &&
++                       !lw.wffn_down.nvfp4_prepacked && !is_float_qtype(lw.wffn_down.qtype) &&
++                       lw.wffn_down.n_in == ff_dim &&
++                       (lw.wffn_down.n_in & 15) == 0 && (lw.wffn_down.n_out & 15) == 0 &&
++                       w.ffn_act == w.ffn_g && w.d_amax_u32 != nullptr) {
++                const int64_t tot_ff = static_cast<int64_t>(T) * static_cast<int64_t>(ff_dim);
++                const int64_t n4_ff = (tot_ff + 3) >> 2;
++                const int64_t max_sw_blks = static_cast<int64_t>(std::max(1, w.sm_count)) * 16;
++                const unsigned sw_blks = static_cast<unsigned>(std::min<int64_t>(max_sw_blks, (n4_ff + 255) / 256));
++                k_zero_u32<<<1, 1, 0, w.stream>>>(w.d_amax_u32);
++                kernels::k_swiglu_inplace_amax<<<sw_blks, 256, 0, w.stream>>>(
++                    w.ffn_g, w.ffn_u, tot_ff, w.d_amax_u32);
++                GLIMMER_CUDA_CHECK(cudaGetLastError());
++                pre_dn_amax = PrecomputedAmax{w.ffn_act, tot_ff, w.d_amax_u32};
++                pre_dn_amax_ptr = &pre_dn_amax;
+             } else {
+                 kernels::k_swiglu_inplace<<<(((T * ff_dim + 3) >> 2) + 255) / 256, 256, 0, w.stream>>>(
+                     w.ffn_g, w.ffn_u, T * ff_dim);
+             }
+         }
+         prof_op_cat = 4;
+-        project(w, lw.wffn_down, w.ffn_act, w.branch, T, reuse_dn, is_batched_decode);
++        project(w, lw.wffn_down, w.ffn_act, w.branch, T, reuse_dn, is_batched_decode, pre_dn_amax_ptr);
+         prof_op_cat = -1;
+     }
+ 
+@@ -6549,6 +6633,35 @@ struct GlimmerEngine::Impl {
+         return std::vector<int32_t>(h_out_ids.get(), h_out_ids.get() + count);
+     }
+ 
++    // Proposal-independent target-only sampler for deterministic drafts (e.g. Suffix Lookahead).
++    // Zero extra H2D copies and strictly eliminates draft-dependent 24-bit RNG tie-break bias (C-01/H-01).
++    std::vector<int32_t> verify_tokens_deterministic_draft(int count, const int32_t* h_draft_ids,
++                                                           const SampleOptions& opts,
++                                                           std::mt19937_64& rng, uint32_t step_idx,
++                                                           int& out_accepted) {
++        const int td = model.num_gpus - 1;
++        auto& w = ws[td];
++        const int vocab = model.cfg.vocab_size;
++        GLIMMER_CUDA_CHECK(cudaSetDevice(td));
++        const float inv_temp = 1.0f / std::max(1e-5f, opts.temperature);
++        const uint64_t step_seed = rng();
++        kernels::k_verify_leviathan<<<static_cast<unsigned>(count), 256, 0, w.stream>>>(
++            w.logits, nullptr, nullptr, nullptr,
++            w.argmax_ids, nullptr, vocab, inv_temp,
++            opts.top_k, opts.top_p, opts.min_p, step_seed, step_idx);
++        GLIMMER_CUDA_CHECK(cudaGetLastError());
++        GLIMMER_CUDA_CHECK(cudaMemcpyAsync(h_out_ids.get(), w.argmax_ids,
++                                           static_cast<size_t>(count) * sizeof(int32_t),
++                                           cudaMemcpyDeviceToHost, w.stream));
++        GLIMMER_CUDA_CHECK(cudaStreamSynchronize(w.stream));
++        out_accepted = 0;
++        while (out_accepted < count - 1 &&
++               h_out_ids.get()[out_accepted] == h_draft_ids[out_accepted + 1]) {
++            ++out_accepted;
++        }
++        return std::vector<int32_t>(h_out_ids.get(), h_out_ids.get() + count);
++    }
++
+     std::vector<int32_t> verify_tokens_ze(int count, const int32_t* h_draft_ids,
+                                           const SampleOptions& opts, uint64_t ze_seed,
+                                           uint64_t abs_pos0, int& out_accepted) {
+@@ -8726,8 +8839,12 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+     double prof_draft_s = 0.0, prof_target_s = 0.0, prof_taps_s = 0.0;
+ 
+     // Decoupled Suffix Lookahead: runs cleanly standalone (NO DFlash-2 required) AND chained ahead of DFlash-2!
+-    const bool suffix_active = impl_->use_suffix && (opts.temperature <= 0.0f || impl_->use_ze_spec);
++    static const bool lev_suffix_on = parse_env_bool(std::getenv("GLIMMER_LEVIATHAN_SUFFIX"), false);
++    const bool lev_suffix_mode = lev_suffix_on && use_dflash && impl_->use_suffix && !greedy_fast &&
++                                 !impl_->use_ze_spec && std::isfinite(opts.temperature) && opts.temperature > 0.0f && !pen_on;
++    const bool suffix_active = impl_->use_suffix && (opts.temperature <= 0.0f || impl_->use_ze_spec || lev_suffix_mode);
+     if (suffix_active) {
++        impl_->suffix.set_max_tokens(static_cast<size_t>(impl_->max_ctx));
+         const auto& suf_seed = (penalty_prompt_override != nullptr && !penalty_prompt_override->empty())
+                                    ? *penalty_prompt_override
+                                    : prompt_ids;
+@@ -8802,7 +8919,7 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+             if (suffix_active && max_allowed_width >= 2) {
+                 sp = impl_->suffix.peek_result(tok, std::min(64, max_allowed_width));
+             }
+-            if (sp.can_wide64() && rem_gen >= 24 && pos + 64 <= impl_->max_ctx && max_allowed_width >= 64) {
++            if (!lev_suffix_mode && sp.can_wide64() && rem_gen >= 24 && pos + 64 <= impl_->max_ctx && max_allowed_width >= 64) {
+                 // Wide-64 linear suffix fast path (skips DFlash-2 draft; syncs DFlash-2 taps after verify).
+                 draft_ids.resize(64u);
+                 draft_ids[0] = tok;
+@@ -8814,7 +8931,7 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+                 for (int i = copy_n; i < 63; ++i) draft_ids[static_cast<size_t>(1 + i)] = pad_tok;
+                 from_suffix = true;
+                 ++stats.suffix_rounds;
+-            } else if (sp.can_wide32() && rem_gen >= 12 && pos + 32 <= impl_->max_ctx && max_allowed_width >= 32) {
++            } else if (!lev_suffix_mode && sp.can_wide32() && rem_gen >= 12 && pos + 32 <= impl_->max_ctx && max_allowed_width >= 32) {
+                 // Wide-32 linear suffix fast path (skips DFlash-2 draft; syncs DFlash-2 taps after verify).
+                 draft_ids.resize(32u);
+                 draft_ids[0] = tok;
+@@ -8829,7 +8946,9 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+             } else if (sp.has_draft()) {
+                 const int w_suf = SuffixDrafter::adaptive_width(
+                     1 + sp.draft_len, std::min(rem_ctx, impl_->model.df_cfg.block_size));
+-                const bool high_conf = sp.from_cursor || sp.matched_ctx_len >= 4 || (sp.from_gen && sp.draft_len >= 7);
++                const bool high_conf = lev_suffix_mode
++                    ? ((sp.from_cursor && sp.matched_ctx_len >= 5) || sp.matched_ctx_len >= 7 || (sp.from_gen && sp.draft_len >= 10))
++                    : (sp.from_cursor || sp.matched_ctx_len >= 4 || (sp.from_gen && sp.draft_len >= 7));
+                 if (w_suf >= 4 && high_conf) {
+                     draft_ids.resize(static_cast<size_t>(w_suf));
+                     draft_ids[0] = tok;
+@@ -8981,6 +9100,9 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+                     }
+                 } else if (impl_->use_ze_spec) {
+                     verified = impl_->verify_tokens_ze(W, draft_ids.data(), opts, ze_seed, static_cast<uint64_t>(pos), accepted);
++                } else if (from_suffix && lev_suffix_mode) {
++                    verified = impl_->verify_tokens_deterministic_draft(
++                        W, draft_ids.data(), opts, rng, static_cast<uint32_t>(stats.rounds), accepted);
+                 } else {
+                     verified = impl_->verify_tokens_leviathan(W, opts, rng, static_cast<uint32_t>(stats.rounds), accepted);
+                 }
+diff --git a/engine/src/glimmer/glimmer_kernels.cuh b/engine/src/glimmer/glimmer_kernels.cuh
+index 8bdfbd1e1..293c0481a 100644
+--- a/engine/src/glimmer/glimmer_kernels.cuh
++++ b/engine/src/glimmer/glimmer_kernels.cuh
+@@ -4268,6 +4268,66 @@ __global__ void k_swiglu_inplace(float* __restrict__ gate_io, const float* __res
+     }
+ }
+ 
++__global__ void __launch_bounds__(256) k_swiglu_inplace_amax(
++    float* __restrict__ gate_io, const float* __restrict__ up, int64_t total,
++    uint32_t* __restrict__ d_amax_u32) {
++    const int tid = static_cast<int>(threadIdx.x);
++    float local_max = 0.0f;
++    if (((reinterpret_cast<uintptr_t>(gate_io) | reinterpret_cast<uintptr_t>(up)) & 15u) == 0u) {
++        const int64_t n4 = total >> 2;
++        const int64_t stride4 = static_cast<int64_t>(gridDim.x) * 256;
++        for (int64_t idx4 = static_cast<int64_t>(blockIdx.x) * 256 + tid; idx4 < n4; idx4 += stride4) {
++            float4 g = reinterpret_cast<const float4*>(gate_io)[idx4];
++            const float4 u = reinterpret_cast<const float4*>(up)[idx4];
++            g.x = (g.x / (1.0f + expf(-g.x))) * u.x;
++            g.y = (g.y / (1.0f + expf(-g.y))) * u.y;
++            g.z = (g.z / (1.0f + expf(-g.z))) * u.z;
++            g.w = (g.w / (1.0f + expf(-g.w))) * u.w;
++            reinterpret_cast<float4*>(gate_io)[idx4] = g;
++            const float ax = fabsf(g.x), ay = fabsf(g.y), az = fabsf(g.z), aw = fabsf(g.w);
++            if (isfinite(ax) && ax > local_max) local_max = ax;
++            if (isfinite(ay) && ay > local_max) local_max = ay;
++            if (isfinite(az) && az > local_max) local_max = az;
++            if (isfinite(aw) && aw > local_max) local_max = aw;
++        }
++        if (blockIdx.x == 0 && tid == 0) {
++            for (int64_t i = n4 << 2; i < total; ++i) {
++                const float gv = gate_io[i];
++                const float rv = (gv / (1.0f + expf(-gv))) * up[i];
++                gate_io[i] = rv;
++                const float av = fabsf(rv);
++                if (isfinite(av) && av > local_max) local_max = av;
++            }
++        }
++    } else {
++        const int64_t stride = static_cast<int64_t>(gridDim.x) * 256;
++        for (int64_t i = static_cast<int64_t>(blockIdx.x) * 256 + tid; i < total; i += stride) {
++            const float gv = gate_io[i];
++            const float rv = (gv / (1.0f + expf(-gv))) * up[i];
++            gate_io[i] = rv;
++            const float av = fabsf(rv);
++            if (isfinite(av) && av > local_max) local_max = av;
++        }
++    }
++#pragma unroll
++    for (int d = 16; d > 0; d >>= 1) {
++        local_max = fmaxf(local_max, __shfl_xor_sync(0xffffffffu, local_max, d));
++    }
++    __shared__ float s_w[8];
++    if ((tid & 31) == 0) s_w[tid >> 5] = local_max;
++    __syncthreads();
++    if ((tid >> 5) == 0) {
++        float m = (tid < 8) ? s_w[tid] : 0.0f;
++#pragma unroll
++        for (int d = 4; d > 0; d >>= 1) {
++            m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, d));
++        }
++        if (tid == 0 && m > 0.0f) {
++            atomicMax(d_amax_u32, __float_as_uint(m));
++        }
++    }
++}
++
+ __global__ void k_fill_mask_rows(float* __restrict__ df_x, const float* __restrict__ mask_emb, int M, int H) {
+     const int idx4 = blockIdx.x * blockDim.x + threadIdx.x;
+     const int h4 = H >> 2;

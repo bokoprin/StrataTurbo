@@ -51,7 +51,7 @@ if [[ "$APPLY_PATCH" -eq 1 && -f "$PATCH_FILE" ]]; then
 fi
 
 CXX_FLAGS="-O3 -march=raptorlake -mtune=raptorlake -fno-semantic-interposition -fomit-frame-pointer"
-CUDA_FLAGS="-Xptxas -O3 --extra-device-vectorization"
+CUDA_FLAGS="-Xptxas -O3 --extra-device-vectorization -Xcompiler=-O3,-march=raptorlake,-mtune=raptorlake,-fno-semantic-interposition,-fomit-frame-pointer"
 
 cmake -G Ninja \
   -S "${REPO_DIR}/engine/src/glimmer" \
