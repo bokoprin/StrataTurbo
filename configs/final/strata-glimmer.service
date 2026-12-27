@@ -1,5 +1,5 @@
 [Unit]
-Description=Strata Muse Glimmer 1.5 30B GSQ-RCO-IQ3_S API (DFlash-2 + Vision CPU + RTX4080 Turbo V4)
+Description=Strata Muse Glimmer 1.5 30B GSQ-RCO-IQ3_S API (DFlash-2 + Vision CPU + RTX4080 Turbo V5)
 Conflicts=strata-llm.service strata-nemochonk.service
 After=strata-llm.service strata-nemochonk.service
 
@@ -23,6 +23,18 @@ Environment=GLIMMER_TREE_SPEC=1
 Environment=GLIMMER_TREE_WIDTH=16
 Environment=GLIMMER_TREE_TAU=0.8
 Environment=GLIMMER_TREE_MAX_BR=4
+Environment=GLIMMER_LEVIATHAN_SUFFIX=0
+Environment=GLIMMER_HYBRID_SUFFIX=1
+Environment=GLIMMER_SUFFIX_MERGE_MAX=4
+Environment=GLIMMER_SUFFIX_SKIP_MIN_CTX=12
+Environment=GLIMMER_DYN_TREE=1
+Environment=GLIMMER_DYN_T32_MIN_CTX=65536
+Environment=GLIMMER_PF_DEQ_OVERLAP=1
+Environment=GLIMMER_SPARSE_GLOBAL_PF=1
+Environment=GLIMMER_SPARSE_GLOBAL_MIN_CTX=32768
+Environment=GLIMMER_SPARSE_GLOBAL_MIN_LAYER=20
+Environment=GLIMMER_SPARSE_GLOBAL_DELTA=6.0
+Environment=GLIMMER_SPARSE_GLOBAL_LOCAL=2048
 UMask=0077
 ExecStart=/home/shinsuke/.local/share/strata/terminal/current/python/bin/python3.12 -m serve.server --engine strata --config /home/shinsuke/strata-data/config/strata-glimmer.json --host 127.0.0.1 --port 18080
 Restart=no
