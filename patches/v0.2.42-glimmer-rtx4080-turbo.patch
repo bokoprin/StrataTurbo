@@ -1,5 +1,71 @@
+diff --git a/engine/src/glimmer/glimmer_ada_sm89.cuh b/engine/src/glimmer/glimmer_ada_sm89.cuh
+index dcef5e510..456d5d32d 100644
+--- a/engine/src/glimmer/glimmer_ada_sm89.cuh
++++ b/engine/src/glimmer/glimmer_ada_sm89.cuh
+@@ -3949,14 +3949,58 @@ struct Fp8LtAdaPlanCache {
+                     if (cublasLtMatmulPreferenceCreate(&pref) == CUBLAS_STATUS_SUCCESS) {
+                         cublasLtMatmulPreferenceSetAttribute(
+                             pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &ws_bytes, sizeof(ws_bytes));
+-                        cublasLtMatmulHeuristicResult_t heur{};
++                        static const bool lt_autotune = []() {
++                            const char* v = std::getenv("GLIMMER_LT_AUTOTUNE");
++                            return v != nullptr && (v[0] == '1' || v[0] == 't' || v[0] == 'T');
++                        }();
++                        cublasLtMatmulHeuristicResult_t heurs[16]{};
+                         int returned = 0;
+                         if (cublasLtMatmulAlgoGetHeuristic(
+                                 lt, plan.desc, plan.lW, plan.lA, plan.lY, plan.lY,
+-                                pref, 1, &heur, &returned) == CUBLAS_STATUS_SUCCESS &&
++                                pref, lt_autotune ? 16 : 1, heurs, &returned) == CUBLAS_STATUS_SUCCESS &&
+                             returned > 0) {
+-                            plan.algo = heur.algo;
++                            plan.algo = heurs[0].algo;
+                             plan.ok = true;
++                            cudaStreamCaptureStatus cap_st = cudaStreamCaptureStatusNone;
++                            if (lt_autotune && returned > 1 &&
++                                cudaStreamIsCapturing(s, &cap_st) == cudaSuccess &&
++                                cap_st == cudaStreamCaptureStatusNone) {
++                                cudaEvent_t ev0 = nullptr, ev1 = nullptr;
++                                if (cudaEventCreate(&ev0) == cudaSuccess && cudaEventCreate(&ev1) == cudaSuccess) {
++                                    float best_ms = 1e30f;
++                                    int best_idx = 0;
++                                    const float beta0 = 0.0f;
++                                    for (int ai = 0; ai < returned; ++ai) {
++                                        if (heurs[ai].state != CUBLAS_STATUS_SUCCESS) continue;
++                                        if (cublasLtMatmul(lt, plan.desc, &alpha, W_fp8, plan.lW, A_fp8, plan.lA,
++                                                           &beta0, Y_f32, plan.lY, Y_f32, plan.lY,
++                                                           &heurs[ai].algo, ws_buf, ws_bytes, s) != CUBLAS_STATUS_SUCCESS) {
++                                            continue;
++                                        }
++                                        cudaEventRecord(ev0, s);
++                                        bool ok_run = true;
++                                        for (int rep = 0; rep < 2; ++rep) {
++                                            if (cublasLtMatmul(lt, plan.desc, &alpha, W_fp8, plan.lW, A_fp8, plan.lA,
++                                                               &beta0, Y_f32, plan.lY, Y_f32, plan.lY,
++                                                               &heurs[ai].algo, ws_buf, ws_bytes, s) != CUBLAS_STATUS_SUCCESS) {
++                                                ok_run = false;
++                                                break;
++                                            }
++                                        }
++                                        cudaEventRecord(ev1, s);
++                                        if (ok_run && cudaEventSynchronize(ev1) == cudaSuccess) {
++                                            float ms = 0.0f;
++                                            if (cudaEventElapsedTime(&ms, ev0, ev1) == cudaSuccess && ms < best_ms) {
++                                                best_ms = ms;
++                                                best_idx = ai;
++                                            }
++                                        }
++                                    }
++                                    plan.algo = heurs[best_idx].algo;
++                                }
++                                if (ev0) cudaEventDestroy(ev0);
++                                if (ev1) cudaEventDestroy(ev1);
++                            }
+                         }
+                         cublasLtMatmulPreferenceDestroy(pref);
+                     }
 diff --git a/engine/src/glimmer/glimmer_cpu_selector.hpp b/engine/src/glimmer/glimmer_cpu_selector.hpp
-index 68ab7459d..cdfd9d8df 100644
+index 68ab7459d..4b059f512 100644
 --- a/engine/src/glimmer/glimmer_cpu_selector.hpp
 +++ b/engine/src/glimmer/glimmer_cpu_selector.hpp
 @@ -14,6 +14,9 @@
@@ -55,8 +121,191 @@ index 68ab7459d..cdfd9d8df 100644
      float lane_v[32];
      for (int l = 0; l < 32; ++l) lane_v[l] = 0.0f;
      for (int k = 0; k < rank; ++k) {
+@@ -187,6 +226,167 @@ inline void cpu_dflash_selector_chain15(
+         anchor_id, rank, vocab, cand_cnt, 15);
+ }
+ 
++struct SpecTree16 {
++    int32_t  ids[16];
++    int32_t  parents[16];
++    int32_t  depths[16];
++    uint16_t masks[16];
++    bool     is_linear;
++};
++
++template <typename CandT>
++inline void cpu_dflash_selector_tree16(
++    const uint16_t* h_sel_pred,
++    const uint16_t* h_sel_succ,
++    const CandT* cand,
++    const float* gate,
++    int32_t anchor_id,
++    int rank,
++    int vocab,
++    const uint8_t* cand_cnt,
++    float tau,
++    int max_branch,
++    SpecTree16& out) noexcept {
++    if (anchor_id < 0 || anchor_id >= vocab) anchor_id = 0;
++    out.ids[0] = anchor_id;
++    out.parents[0] = -1;
++    out.depths[0] = 0;
++    out.masks[0] = 1u;
++    out.is_linear = true;
++
++    if (!cand || vocab <= 0 || max_branch <= 1) {
++        cpu_dflash_selector_chain15<CandT>(
++            h_sel_pred, h_sel_succ, cand, gate, out.ids, nullptr, anchor_id, rank, vocab, cand_cnt);
++        for (int i = 1; i < 16; ++i) {
++            out.parents[i] = i - 1;
++            out.depths[i] = i;
++            out.masks[i] = static_cast<uint16_t>((1u << (i + 1)) - 1u);
++        }
++        return;
++    }
++
++    struct Edge {
++        float   cum_lp;
++        int16_t parent;
++        int16_t depth;
++        int32_t id;
++        bool    used;
++    };
++    Edge pool[16 * 16];
++    int pool_n = 0;
++    float node_lp[16] = {};
++    node_lp[0] = 0.0f;
++    const float inv_tau = 1.0f / std::max(0.05f, tau);
++    const int mb = std::clamp(max_branch, 1, 16);
++
++    auto expand_node = [&](int u) {
++        const int r = out.depths[u]; // step 0..14 -> depth r+1
++        if (r < 0 || r >= 15) return;
++        int row_cnt = cand_cnt ? static_cast<int>(cand_cnt[r]) : 16;
++        if (row_cnt <= 0) return;
++        if (row_cnt > 16) row_cnt = 16;
++
++        const int32_t pid = out.ids[u];
++        const uint16_t* pred_row = (h_sel_pred && rank > 0)
++            ? (h_sel_pred + static_cast<size_t>(pid) * static_cast<size_t>(rank))
++            : nullptr;
++        const float* gate_row = (gate && rank > 0)
++            ? (gate + static_cast<size_t>(r) * static_cast<size_t>(rank))
++            : nullptr;
++
++        float sc[16];
++        int32_t cid[16];
++        int valid_n = 0;
++        float max_sc = -std::numeric_limits<float>::infinity();
++
++        for (int c = 0; c < row_cnt; ++c) {
++            const CandT& s = cand[r * 16 + c];
++            if (s.id < 0 || s.id >= vocab || std::isnan(s.score)) continue;
++            bool dup = false;
++            for (int k = 0; k < valid_n; ++k) {
++                if (cid[k] == s.id) { dup = true; break; }
++            }
++            if (dup) continue;
++            const uint16_t* succ_row = (h_sel_succ && rank > 0)
++                ? (h_sel_succ + static_cast<size_t>(s.id) * static_cast<size_t>(rank))
++                : nullptr;
++            const float v = s.score + cpu_dflash_bilinear_dot32(pred_row, succ_row, gate_row, rank);
++            if (std::isnan(v)) continue;
++            sc[valid_n] = v;
++            cid[valid_n] = s.id;
++            if (v > max_sc) max_sc = v;
++            ++valid_n;
++        }
++        if (valid_n == 0 || !std::isfinite(max_sc)) return;
++
++        // Sort local candidates descending by (sc, -id)
++        for (int a = 1; a < valid_n; ++a) {
++            const float ks = sc[a];
++            const int32_t ki = cid[a];
++            int b = a - 1;
++            while (b >= 0 && (ks > sc[b] || (ks == sc[b] && ki < cid[b]))) {
++                sc[b + 1] = sc[b];
++                cid[b + 1] = cid[b];
++                --b;
++            }
++            sc[b + 1] = ks;
++            cid[b + 1] = ki;
++        }
++
++        double z = 0.0;
++        for (int k = 0; k < valid_n; ++k) {
++            z += std::exp(static_cast<double>((sc[k] - max_sc) * inv_tau));
++        }
++        const float log_z = (z > 0.0) ? static_cast<float>(std::log(z)) : 0.0f;
++        const int keep = std::min(valid_n, mb);
++        for (int k = 0; k < keep && pool_n < 256; ++k) {
++            // Strictly negative offset when valid_n == 1 (-1e-7f) guarantees parent cum_lp > child cum_lp
++            const float lp = std::min(-1e-7f, (sc[k] - max_sc) * inv_tau - log_z);
++            pool[pool_n++] = Edge{node_lp[u] + lp, static_cast<int16_t>(u), static_cast<int16_t>(r + 1), cid[k], false};
++        }
++    };
++
++    expand_node(0);
++
++    for (int ni = 1; ni < 16; ++ni) {
++        int best_e = -1;
++        for (int e = 0; e < pool_n; ++e) {
++            if (pool[e].used) continue;
++            if (best_e < 0) {
++                best_e = e;
++            } else {
++                const Edge& cur = pool[e];
++                const Edge& bst = pool[best_e];
++                if (cur.cum_lp > bst.cum_lp ||
++                    (cur.cum_lp == bst.cum_lp && (cur.depth < bst.depth ||
++                     (cur.depth == bst.depth && (cur.parent < bst.parent ||
++                      (cur.parent == bst.parent && cur.id < bst.id)))))) {
++                    best_e = e;
++                }
++            }
++        }
++        if (best_e < 0) {
++            // Degenerate fallback: pad linearly from node ni - 1
++            out.ids[ni] = 0;
++            out.parents[ni] = ni - 1;
++            out.depths[ni] = std::min(15, out.depths[ni - 1] + 1);
++            out.masks[ni] = static_cast<uint16_t>(out.masks[ni - 1] | (1u << ni));
++        } else {
++            pool[best_e].used = true;
++            const int p = pool[best_e].parent;
++            out.ids[ni] = pool[best_e].id;
++            out.parents[ni] = p;
++            out.depths[ni] = pool[best_e].depth;
++            out.masks[ni] = static_cast<uint16_t>(out.masks[p] | (1u << ni));
++            node_lp[ni] = pool[best_e].cum_lp;
++            expand_node(ni);
++        }
++        if (out.parents[ni] != ni - 1 || out.depths[ni] != ni) {
++            out.is_linear = false;
++        }
++    }
++}
++
+ // Lightweight stateful Host-RAM selector holding non-owning or owned BF16 tables.
+ class HostDFlashSelector {
+ public:
+@@ -233,6 +433,14 @@ public:
+             anchor_id, rank_, vocab_, cand_cnt);
+     }
+ 
++    template <typename CandT>
++    void select_tree16(const CandT* cand, const float* gate,
++                       int32_t anchor_id, const uint8_t* cand_cnt,
++                       float tau, int max_branch, SpecTree16& out) const noexcept {
++        cpu_dflash_selector_tree16<CandT>(
++            pred_, succ_, cand, gate, anchor_id, rank_, vocab_, cand_cnt, tau, max_branch, out);
++    }
++
+ private:
+     std::vector<uint16_t> owned_pred_;
+     std::vector<uint16_t> owned_succ_;
 diff --git a/engine/src/glimmer/glimmer_engine.cu b/engine/src/glimmer/glimmer_engine.cu
-index 72c7d8706..5e397709e 100644
+index 72c7d8706..9fcb6c4e6 100644
 --- a/engine/src/glimmer/glimmer_engine.cu
 +++ b/engine/src/glimmer/glimmer_engine.cu
 @@ -511,11 +511,31 @@ __global__ void k_zero_u32(uint32_t* __restrict__ p) {
@@ -128,7 +377,111 @@ index 72c7d8706..5e397709e 100644
      }
  }
  
-@@ -3427,9 +3467,17 @@ struct GlimmerEngine::Impl {
+@@ -1058,7 +1098,7 @@ enum class LogitMode { None, LastRaw, AllRaw, LastGreedyArgmax, AllGreedyArgmax
+ 
+ struct DeviceWorkspace {
+     static constexpr size_t kTileDeqPanelBytes = 16ull * 1024ull * 1024ull; // baseline 16 MiB x 2 = 32 MiB
+-    static constexpr size_t kLtWsBytes = 8ull * 1024ull * 1024ull;
++    static constexpr size_t kLtWsBytes = 32ull * 1024ull * 1024ull;
+     static constexpr int kMaxKvSplits = 64;
+ 
+     int dev = 0;
+@@ -1150,6 +1190,9 @@ struct DeviceWorkspace {
+     int32_t* df_anchor = nullptr; // [1]
+     int* df_d_kv_len = nullptr; // [1]
+     int* df_d_min_pos = nullptr; // [1] lower bound on valid draft KV positions (#11186)
++    kernels::DraftCand* verify_top64_part = nullptr; // [64 * 8 * 64] 2-stage 76-SM Top-64 scratch
++    int32_t* d_tree_depths = nullptr; // [16] tree logical depth offsets for T=16 verify
++    uint16_t* d_tree_masks = nullptr; // [16] tree ancestor bitmasks for T=16 verify
+ 
+     // Solo KV caches per layer on this device (when !paged_batch_active)
+     std::vector<__half*> cache_k;
+@@ -1517,6 +1560,9 @@ struct GlimmerEngine::Impl {
+     size_t h_batch_logits_cap = 0;
+     PinnedBuf<int32_t> h_out_ids;
+     PinnedBuf<int32_t> h_out_acc;
++    PinnedBuf<int32_t> h_tree_depths;
++    PinnedBuf<uint16_t> h_tree_masks;
++    bool device_tree_is_linear = true;
+     bool h_emb_busy = false;
+     int h_emb_busy_dev = 0;
+     std::vector<float> h_logits;
+@@ -2371,6 +2417,8 @@ struct GlimmerEngine::Impl {
+             GLIMMER_CUDA_CHECK(cudaStreamCreateWithFlags(&w.stream, cudaStreamNonBlocking));
+             w.ev_emb_h2d.create(d, cudaEventDisableTiming);
+             w.ev_tok_h2d.create(d, cudaEventDisableTiming);
++            w.d_tree_depths = w.alloc<int32_t>(16u);
++            w.d_tree_masks  = w.alloc<uint16_t>(16u);
+             if (cublasCreate(&w.cublas) != CUBLAS_STATUS_SUCCESS) {
+                 throw std::runtime_error("cublasCreate failed");
+             }
+@@ -2517,6 +2565,7 @@ struct GlimmerEngine::Impl {
+             }
+             if (is_tail) {
+                 w.argmax_ids = w.alloc<int32_t>(static_cast<size_t>(max_arg_rows));
++                w.verify_top64_part = w.alloc<kernels::DraftCand>(static_cast<size_t>(max_arg_rows) * 8u * 64u);
+                 if (model.df_cfg.enabled && !is_draft) {
+                     w.df_cands  = w.alloc<kernels::DraftCand>(15u * 16u);
+                     w.df_cand_q = w.alloc<float>(15u * 16u);
+@@ -2768,6 +2817,14 @@ struct GlimmerEngine::Impl {
+         h_tok_ids.alloc(static_cast<size_t>(std::max(kMaxChunk, kMaxSoloVerify)));
+         h_out_ids.alloc(static_cast<size_t>(std::max(kMaxSoloVerify, 64)));
+         h_out_acc.alloc(static_cast<size_t>(kMaxSoloVerify));
++        h_tree_depths.alloc(16u);
++        h_tree_masks.alloc(16u);
++        for (int i = 0; i < 16; ++i) {
++            h_tree_depths.get()[i] = i;
++            h_tree_masks.get()[i] = static_cast<uint16_t>((1u << (i + 1)) - 1u);
++        }
++        GLIMMER_CUDA_CHECK(cudaMemcpy(ws[0].d_tree_depths, h_tree_depths.get(), 16u * sizeof(int32_t), cudaMemcpyHostToDevice));
++        GLIMMER_CUDA_CHECK(cudaMemcpy(ws[0].d_tree_masks, h_tree_masks.get(), 16u * sizeof(uint16_t), cudaMemcpyHostToDevice));
+         {
+             if (embed_qtype_gpu_supported(model.tok_embd.qtype, cfg.n_embd) && !model.tok_embd.data.empty()) {
+                 int can_map = 0;
+@@ -3167,9 +3224,12 @@ struct GlimmerEngine::Impl {
+     void repack_model_tiled_sm86() {
+         if (flags.disable_sm86_tiled) return;
+ 
++        int ada_tiled_mask = 31;
++        parse_env_int_strict(std::getenv("GLIMMER_ADA_TILED"), 0, 63, ada_tiled_mask);
+         bool any_sm86 = false;
+         for (int d = 0; d < model.num_gpus; ++d) {
+             if (ws[d].sm_major == 8 && ws[d].sm_minor == 6) any_sm86 = true;
++            if (ws[d].sm_major == 8 && ws[d].sm_minor == 9 && (ada_tiled_mask & 15) != 0) any_sm86 = true;
+         }
+         if (!any_sm86) return;
+ 
+@@ -3187,7 +3247,15 @@ struct GlimmerEngine::Impl {
+             const int d = mat.device;
+             if (d < 0 || d >= model.num_gpus) return;
+             auto& w = ws[d];
+-            if (!(w.sm_major == 8 && w.sm_minor == 6)) return;
++            if (w.sm_major == 8 && w.sm_minor == 9) {
++                const bool want = (kind == tiled86::kQ3K   && (ada_tiled_mask & 1)) ||
++                                  (kind == tiled86::kQ2K   && (ada_tiled_mask & 2)) ||
++                                  (kind == tiled86::kQ4K   && (ada_tiled_mask & 4)) ||
++                                  (kind == tiled86::kIQ4XS && (ada_tiled_mask & 8));
++                if (!want) return;
++            } else if (!(w.sm_major == 8 && w.sm_minor == 6)) {
++                return;
++            }
+ 
+             const int N = mat.n_out;
+             const int K = mat.n_in;
+@@ -3384,7 +3452,11 @@ struct GlimmerEngine::Impl {
+             if (mode < 0) return;
+             // On SM80+, IQ3_S (3.44 bpw) and IQ3_XXS (3.06 bpw) already saturate native TC kernels (511-692 GB/s);
+             // repacking only ultra-low-bit IQ1_M/IQ1_S/IQ2_XXS/IQ2_XS/IQ2_S yields +25%..+81% wins and saves 2.5-4 GiB VRAM.
+-            if (ws[0].sm_major >= 8 && !(ws[0].sm_major == 8 && ws[0].sm_minor == 6) && (mode == r4::R4_IQ3S_32 || mode == r4::R4_IQ3XXS_32)) return;
++            int ada_tmask_iq = 31;
++            parse_env_int_strict(std::getenv("GLIMMER_ADA_TILED"), 0, 63, ada_tmask_iq);
++            const bool allow_iq3_r4t = (ws[0].sm_major == 8 && ws[0].sm_minor == 6) ||
++                                       (ws[0].sm_major == 8 && ws[0].sm_minor == 9 && (ada_tmask_iq & 32) != 0);
++            if (ws[0].sm_major >= 8 && !allow_iq3_r4t && (mode == r4::R4_IQ3S_32 || mode == r4::R4_IQ3XXS_32)) return;
+             if (m.n_in <= 0 || m.n_out <= 0 || (m.n_in & 255) != 0) return;
+             const size_t rb = r4::repack_r4_bytes(m.n_in, m.n_out);
+             if (rb == 0) return;
+@@ -3427,9 +3499,17 @@ struct GlimmerEngine::Impl {
              const size_t cond_extra = (model.num_gpus == 1 && model.df_cfg.enabled) ? (384ull << 20) : 0u;
              const size_t reserve = std::max<size_t>(2048ull << 20, total_b / 8u) + cond_extra;
  #else
@@ -147,7 +500,20 @@ index 72c7d8706..5e397709e 100644
  #endif
              budget[d] = (free_b > reserve) ? (free_b - reserve) : 0u;
          }
-@@ -3582,12 +3630,19 @@ struct GlimmerEngine::Impl {
+@@ -3439,7 +3519,11 @@ struct GlimmerEngine::Impl {
+         size_t tmp_cap[2] = {0, 0};
+         if (want_r4_tiled) {
+             for (const auto& c : cands) {
+-                if (ws[c.dev].sm_major == 8 && ws[c.dev].sm_minor == 6 && (c.mat->n_out & 15) == 0) {
++                int ada_tmask_r4 = 31;
++                parse_env_int_strict(std::getenv("GLIMMER_ADA_TILED"), 0, 63, ada_tmask_r4);
++                const bool dev_r4t = (ws[c.dev].sm_major == 8 && ws[c.dev].sm_minor == 6) ||
++                                     (ws[c.dev].sm_major == 8 && ws[c.dev].sm_minor == 9 && (ada_tmask_r4 & 48) != 0);
++                if (dev_r4t && (c.mat->n_out & 15) == 0) {
+                     if (c.rbytes > tmp_cap[c.dev]) tmp_cap[c.dev] = c.rbytes;
+                 }
+             }
+@@ -3582,12 +3666,19 @@ struct GlimmerEngine::Impl {
          }
      }
  
@@ -169,7 +535,7 @@ index 72c7d8706..5e397709e 100644
          if (time_this) {
              cudaEventRecord(ev_op1.get(), w.stream);
              cudaEventSynchronize(ev_op1.get());
-@@ -3605,7 +3660,8 @@ struct GlimmerEngine::Impl {
+@@ -3605,7 +3696,8 @@ struct GlimmerEngine::Impl {
      }
  
      void project_inner(DeviceWorkspace& w, const GpuMatrix& mat, const float* x_f32, float* y_f32,
@@ -179,7 +545,28 @@ index 72c7d8706..5e397709e 100644
          if (!reuse_q8_1) {
              w.q8_1_valid = false;
              w.x_f16_fmt = ActBufFormat::Invalid;
-@@ -4097,11 +4153,21 @@ struct GlimmerEngine::Impl {
+@@ -4008,7 +4100,7 @@ struct GlimmerEngine::Impl {
+                                                             K, N, T, w.stream)) {
+                         return;
+                     }
+-                    if (qt == 12 && N <= 4096 && w.kv_part_o != nullptr && tc16_bm_mode == 0 &&
++                    if (qt == 12 && (N <= 2048 || (N <= 4096 && tc16_bm_mode == 0)) && w.kv_part_o != nullptr &&
+                         ada_sm89::launch_ada_tc_q4k_splitk(mat.d_ptr, w.q8_1, y_f32, w.kv_part_o, w.kv_part_o_floats,
+                                                            K, N, T, w.stream)) {
+                         return;
+@@ -4032,7 +4124,10 @@ struct GlimmerEngine::Impl {
+                     tc16::launch_tc16_q8_0_splitk(mat.d_ptr, w.q8_1, y_f32, w.kv_part_o, K, N, T, w.stream)) {
+                     return;
+                 }
+-                if (T <= 16 && w.kv_part_o != nullptr && tc16_bm_mode == 0 && w.sm_count >= 128 &&
++                static const bool wide_sk76 = parse_env_bool(std::getenv("GLIMMER_WIDE_SK76"), true);
++                if (T <= 16 && w.kv_part_o != nullptr &&
++                    (tc16_bm_mode == 0 || (wide_sk76 && (N <= 1024 || (K >= 16384 && N <= 6656)))) &&
++                    w.sm_count >= (wide_sk76 ? 64 : 128) &&
+                     tc16::launch_tc16_wide_splitk(qt, mat.d_ptr, w.q8_1, y_f32, w.kv_part_o, w.kv_part_o_floats,
+                                                   K, N, T, w.sm_count, w.stream)) {
+                     return;
+@@ -4097,11 +4192,21 @@ struct GlimmerEngine::Impl {
              auto* a_fp8 = reinterpret_cast<__nv_fp8_e4m3*>(w.x_f16);
              if (w.x_f16_fmt != ActBufFormat::Fp8) {
                  const int64_t total_x = static_cast<int64_t>(T) * static_cast<int64_t>(K);
@@ -206,7 +593,44 @@ index 72c7d8706..5e397709e 100644
                  w.x_f16_fmt = ActBufFormat::Fp8;
                  w.q8_1_valid = false;
              }
-@@ -4923,6 +4989,8 @@ struct GlimmerEngine::Impl {
+@@ -4121,8 +4226,12 @@ struct GlimmerEngine::Impl {
+                     for (int row0 = 0, ti = 0; row0 < N; row0 += max_tile_rows, ++ti) {
+                         const int tile_n = std::min(max_tile_rows, N - row0);
+                         uint8_t* panel = w.tile_deq_buf + static_cast<size_t>(ti & 1) * fp8_panel_bytes;
+-                        if (!glimmer_dequant_tile_fp8_e4m3(qt, mat.d_ptr, panel, nullptr,
+-                                                           row0, tile_n, K, kWeightFp8Scale, w.stream) ||
++                        const bool deq_ok = tiled86::is_inplace_tiled(mat.sm86_tiled_kind)
++                            ? tiled86::launch_dequant_tiled_fp8_e4m3(mat.sm86_tiled_kind, mat.d_ptr, panel, row0, tile_n, K, kWeightFp8Scale, w.stream)
++                            : ((mat.sm86_tiled_kind == tiled86::kR4 && mat.d_repack == nullptr)
++                                   ? tiled86::launch_dequant_r4_tiled_fp8_e4m3(mat.repack_mode, mat.d_ptr, panel, row0, tile_n, K, kWeightFp8Scale, w.stream)
++                                   : glimmer_dequant_tile_fp8_e4m3(qt, mat.d_ptr, panel, nullptr, row0, tile_n, K, kWeightFp8Scale, w.stream));
++                        if (!deq_ok ||
+                             !w.fp8_ada_cache.run(w.lt, w.lt_ws, DeviceWorkspace::kLtWsBytes,
+                                                  reinterpret_cast<const __nv_fp8_e4m3*>(panel),
+                                                  a_fp8, w.d_act_scale, y_f32 + row0, T, tile_n, K, N, alpha, w.stream)) {
+@@ -4380,7 +4489,8 @@ struct GlimmerEngine::Impl {
+     // ---- Shared FFN Layer Helper (Hybrid CPU+GPU Overlap, Fused T=1..3 SwiGLU, TC16, and Prefill) ----
+ 
+     void run_gpu_ffn_slice(DeviceWorkspace& w, int l, const GlimmerLayerWeights& lw,
+-                           int T, int ff_dim, bool is_batched_decode) {
++                           int T, int ff_dim, bool is_batched_decode,
++                           const PrecomputedAmax* pre_in_amax = nullptr) {
+         const int H = model.cfg.n_embd;
+         const bool prepacked_gu = (T >= 1 && T <= 3 &&
+                                    lw.wffn_gate.nvfp4_prepacked && lw.wffn_up.nvfp4_prepacked);
+@@ -4657,7 +4767,10 @@ struct GlimmerEngine::Impl {
+                         w.kv_part_o, w.kv_part_o_floats, ff_dim, lw.wffn_down.n_out, T,
+                         w.sm_major, w.sm_minor, w.sm_count, w.stream);
+                 } else {
+-                    dn_ok = amp86::launch_amp86_tc(
++                    dn_ok = ada_sm89::launch_ada_tc_dispatch(
++                                lw.wffn_down.qtype, lw.wffn_down.d_ptr, w.ffn_q8_1, w.branch,
++                                ff_dim, lw.wffn_down.n_out, T, tc16_bm_mode, w.stream) ||
++                            amp86::launch_amp86_tc(
+                                 lw.wffn_down.qtype, lw.wffn_down.d_ptr, w.ffn_q8_1, w.branch,
+                                 ff_dim, lw.wffn_down.n_out, T, w.stream, tc16_bm_mode) ||
+                             glimmer_tc16_dispatch(
+@@ -4923,11 +5036,13 @@ struct GlimmerEngine::Impl {
                  }
              }
          }
@@ -215,7 +639,13 @@ index 72c7d8706..5e397709e 100644
          bool reuse_dn = false;
          if (ffn_fused_done) {
              reuse_dn = true;
-@@ -4943,13 +5011,29 @@ struct GlimmerEngine::Impl {
+         } else {
+-            project(w, lw.wffn_gate, w.x_norm, w.ffn_g, T, reuse_ffn_q8, is_batched_decode);
++            project(w, lw.wffn_gate, w.x_norm, w.ffn_g, T, reuse_ffn_q8, is_batched_decode, pre_in_amax);
+             project(w, lw.wffn_up, w.x_norm, w.ffn_u, T, true, is_batched_decode);
+             if (can_fuse_dn_nvfp4 &&
+                 nvfp4lt::launch_swiglu_quant_nvfp4_lt(
+@@ -4943,24 +5058,44 @@ struct GlimmerEngine::Impl {
                  w.q8_1_valid = true;
                  w.x_f16_fmt = ActBufFormat::Invalid;
                  reuse_dn = true;
@@ -246,7 +676,300 @@ index 72c7d8706..5e397709e 100644
          prof_op_cat = -1;
      }
  
-@@ -6549,6 +6633,35 @@ struct GlimmerEngine::Impl {
+     void run_ffn_and_post_norm(DeviceWorkspace& w, int l, const GlimmerLayerWeights& lw,
+                                int T, const float* next_w, bool is_batched_decode,
+-                               bool emit_next_q8 = false) {
++                               bool emit_next_q8 = false,
++                               const PrecomputedAmax* pre_in_amax = nullptr,
++                               PrecomputedAmax* out_next_amax = nullptr) {
++        static const bool fuse_norm_amax = parse_env_bool(std::getenv("GLIMMER_FUSE_NORM_AMAX"), true);
+         const auto& cfg = model.cfg;
+         const int H = cfg.n_embd;
++        if (out_next_amax) *out_next_amax = PrecomputedAmax{};
+ 
+         if (!lw.host_ffn.active()) {
+-            run_gpu_ffn_slice(w, l, lw, T, cfg.n_ff, is_batched_decode);
++            run_gpu_ffn_slice(w, l, lw, T, cfg.n_ff, is_batched_decode, pre_in_amax);
+             if (emit_next_q8) {
+                 kernels::launch_residual_rmsnorm_q8_1(
+                     w.res, w.branch, lw.post_ffw_norm.d_ptr, next_w, w.x_norm,
+@@ -4968,6 +5103,21 @@ struct GlimmerEngine::Impl {
+                     T, H, cfg.post_norm_eps, cfg.rms_eps, w.stream);
+                 w.q8_1_valid = true;
+                 w.x_f16_fmt = ActBufFormat::Invalid;
++            } else if (fuse_norm_amax && out_next_amax != nullptr && T > 64 &&
++                       use_fp8_prefill && allow_fp8_tc(w) &&
++                       ada_sm89::is_ada_sm89(w.sm_major, w.sm_minor) && w.d_amax_u32 != nullptr) {
++                k_zero_u32<<<1, 1, 0, w.stream>>>(w.d_amax_u32);
++                if (kernels::launch_residual_rmsnorm_amax(
++                        w.res, w.branch, lw.post_ffw_norm.d_ptr, next_w, w.x_norm,
++                        T, H, cfg.post_norm_eps, cfg.rms_eps, w.d_amax_u32, w.stream)) {
++                    *out_next_amax = PrecomputedAmax{w.x_norm, static_cast<int64_t>(T) * static_cast<int64_t>(H), w.d_amax_u32};
++                } else {
++                    kernels::launch_residual_rmsnorm(
++                        w.res, w.branch, lw.post_ffw_norm.d_ptr, next_w, w.x_norm,
++                        T, H, cfg.post_norm_eps, cfg.rms_eps, w.stream);
++                }
++                w.q8_1_valid = false;
++                w.x_f16_fmt = ActBufFormat::Invalid;
+             } else {
+                 kernels::launch_residual_rmsnorm(
+                     w.res, w.branch, lw.post_ffw_norm.d_ptr, next_w, w.x_norm,
+@@ -5161,11 +5311,13 @@ struct GlimmerEngine::Impl {
+         void* cv_ptr = (lkv == KvMode::Fp16) ? static_cast<void*>(w.cache_v[l]) : static_cast<void*>(w.cache_v8[l]);
+ 
+         // 1. QK-norm + RoPE + KV write.
++        const int32_t* tree_depths_ptr = (T == kMaxDraft && model.num_gpus == 1) ? w.d_tree_depths : nullptr;
++        const uint16_t* tree_masks_ptr = (T == kMaxDraft && model.num_gpus == 1) ? w.d_tree_masks : nullptr;
+         if (kv_stacked) {
+             kernels::launch_qk_norm_rope_kv_stacked(
+                 lfmt, w.q, w.k, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                 ck_ptr, cv_ptr, w.d_pos, T, cfg.n_head, cfg.n_kv, cfg.head_dim,
+-                cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, w.stream);
++                cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, w.stream, true, tree_depths_ptr);
+         } else {
+             const dim3 g(static_cast<unsigned>(cfg.n_head + cfg.n_kv), static_cast<unsigned>(T));
+             const unsigned blk = static_cast<unsigned>(cfg.head_dim / 2);
+@@ -5174,38 +5326,38 @@ struct GlimmerEngine::Impl {
+                     kernels::k_qk_norm_rope_kv8<<<g, blk, 0, w.stream>>>(
+                         w.q, w.k, w.v, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                         w.cache_k8[l], w.cache_v8[l], w.d_pos,
+-                        cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap);
++                        cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, true, tree_depths_ptr);
+                     break;
+                 case KvMode::Q5_0:
+                     kernels::k_qk_norm_rope_kvq<true><<<g, blk, 0, w.stream>>>(
+                         w.q, w.k, w.v, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                         reinterpret_cast<uint8_t*>(w.cache_k8[l]), reinterpret_cast<uint8_t*>(w.cache_v8[l]),
+-                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap);
++                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, true, tree_depths_ptr);
+                     break;
+                 case KvMode::Q4_0:
+                     kernels::k_qk_norm_rope_kvq<false><<<g, blk, 0, w.stream>>>(
+                         w.q, w.k, w.v, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                         reinterpret_cast<uint8_t*>(w.cache_k8[l]), reinterpret_cast<uint8_t*>(w.cache_v8[l]),
+-                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap);
++                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, true, tree_depths_ptr);
+                     break;
+                 case KvMode::Q4_1:
+                     kernels::k_qk_norm_rope_kv_q4_1<<<g, blk, 0, w.stream>>>(
+                         w.q, w.k, w.v, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                         reinterpret_cast<uint8_t*>(w.cache_k8[l]), reinterpret_cast<uint8_t*>(w.cache_v8[l]),
+-                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap);
++                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, true, tree_depths_ptr);
+                     break;
+                 case KvMode::NvFp4:
+                     kernels::k_qk_norm_rope_kv_nvfp4<<<g, blk, 0, w.stream>>>(
+                         w.q, w.k, w.v, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                         reinterpret_cast<uint8_t*>(w.cache_k8[l]), reinterpret_cast<uint8_t*>(w.cache_v8[l]),
+-                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap);
++                        w.d_pos, cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, true, tree_depths_ptr);
+                     break;
+                 case KvMode::Fp16:
+                 default:
+                     kernels::k_qk_norm_rope_kv<<<g, blk, 0, w.stream>>>(
+                         w.q, w.k, w.v, lw.q_norm.d_ptr, lw.k_norm.d_ptr,
+                         w.cache_k[l], w.cache_v[l], w.d_pos, max_ctx,
+-                        cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap);
++                        cfg.n_head, cfg.n_kv, cfg.head_dim, cfg.rms_eps, cfg.rope_base, use_rope, kv_cap, true, tree_depths_ptr);
+                     break;
+             }
+         }
+@@ -5223,8 +5375,15 @@ struct GlimmerEngine::Impl {
+                                : ((sw_win > 0 && sw_win <= 2048) ? std::min(kv_splits_t16, 8) : kv_splits_t16);
+         const dim3 g1(static_cast<unsigned>(cfg.n_kv), static_cast<unsigned>((T + 1) / 2), static_cast<unsigned>(splits));
+ 
++        static const int fatc_global_pf_min = []() {
++            int v = 4096;
++            return parse_env_int_strict(std::getenv("GLIMMER_FATC_GLOBAL_PF"), 0, 1048576, v) ? v : 4096;
++        }();
++        const int cur_end_toks = std::min(max_ctx, std::max(cur_pos0 + T, T));
++        const bool prefer_fatc_global = (fatc_global_pf_min > 0 && T > 64 && sw_win == 0 &&
++                                         lfmt != kernels::KvCacheFmt::Fp16 && cur_end_toks >= fatc_global_pf_min);
+         // 2a-ada. Cleanroom Non-TMA Ada sm_89 L2-Grouped FlashAttention-2 Prefill (128 SMs, 72 MB L2).
+-        if (T > 16 && gqa16_std &&
++        if (T > 16 && gqa16_std && !prefer_fatc_global &&
+             ada_attn::available(w.sm_major, w.sm_minor) &&
+             ada_attn::supports_kv_fmt(static_cast<int>(lfmt))) {
+             if (ada_attn::launch_ada_attn_prompt_sm89(
+@@ -5299,7 +5458,8 @@ struct GlimmerEngine::Impl {
+                     static_cast<int>(lfmt), w.q, ck_ptr, cv_ptr,
+                     w.kv_part_o, w.kv_part_m, w.kv_part_l, w.d_pos,
+                     T, cfg.n_head, cfg.n_kv, cfg.head_dim,
+-                    sw_win, kv_cap, true, attn_scale, splits, w.sm_major, w.stream)) {
++                    sw_win, kv_cap, true, attn_scale, splits, w.sm_major, w.stream,
++                    0, tree_depths_ptr, tree_masks_ptr)) {
+                 if (splits > 64) {
+                     fatc::launch_gqa_split_reduce_wide(
+                         w.kv_part_o, w.kv_part_m, w.kv_part_l, w.attn_out,
+@@ -5676,8 +5836,13 @@ struct GlimmerEngine::Impl {
+             ws[0].x_f16_fmt = ActBufFormat::Invalid;
+         }
+ 
++        static const bool fuse_norm_amax = parse_env_bool(std::getenv("GLIMMER_FUSE_NORM_AMAX"), true);
++        PrecomputedAmax next_layer_amax{};
+         int tap_idx = 0;
+         for (int l = 0; l < cfg.n_layers; ++l) {
++            const PrecomputedAmax cur_in_amax = next_layer_amax;
++            const PrecomputedAmax* cur_in_amax_ptr = (cur_in_amax.input != nullptr) ? &cur_in_amax : nullptr;
++            next_layer_amax = PrecomputedAmax{};
+             const auto& lw = model.layers[l];
+             const int d = lw.device;
+             auto& w = ws[d];
+@@ -5933,7 +6098,7 @@ struct GlimmerEngine::Impl {
+                 }
+                 project(w, lw.wkv, w.x_norm, w.k, T, true);
+             } else if (kv_stacked) {
+-                project(w, lw.wq, w.x_norm, w.q, T, reuse_in_q8);
++                project(w, lw.wq, w.x_norm, w.q, T, reuse_in_q8, false, cur_in_amax_ptr);
+                 project(w, lw.wkv, w.x_norm, w.k, T, true);
+                 project(w, lw.wgate, w.x_norm, w.attn_gate, T, true);
+             } else {
+@@ -5953,6 +6118,8 @@ struct GlimmerEngine::Impl {
+             const bool can_fuse_wo = !can_fuse_wo_nvfp4 && fuse_q8_epi && ((q_dim & 31) == 0) &&
+                                      will_use_q8_1_proj(w, lw.wo, T, false);
+             bool reuse_wo = false;
++            PrecomputedAmax pre_wo_amax{};
++            const PrecomputedAmax* pre_wo_amax_ptr = nullptr;
+             if (can_fuse_wo_nvfp4 &&
+                 nvfp4lt::launch_attn_gate_quant_nvfp4_lt(
+                     w.attn_out, w.attn_gate, T, q_dim,
+@@ -5967,8 +6134,25 @@ struct GlimmerEngine::Impl {
+                 w.q8_1_valid = true;
+                 w.x_f16_fmt = ActBufFormat::Invalid;
+                 reuse_wo = true;
++            } else if (fuse_norm_amax && T > 64 && use_fp8_prefill && allow_fp8_tc(w) &&
++                       ada_sm89::is_ada_sm89(w.sm_major, w.sm_minor) &&
++                       !lw.wo.nvfp4_prepacked && !is_float_qtype(lw.wo.qtype) &&
++                       lw.wo.n_in == q_dim && (lw.wo.n_in & 15) == 0 && (lw.wo.n_out & 15) == 0 &&
++                       w.d_amax_u32 != nullptr) {
++                const int64_t tot_wo = static_cast<int64_t>(T) * static_cast<int64_t>(q_dim);
++                const int64_t n4_wo = (tot_wo + 3) >> 2;
++                const unsigned ag_blks = static_cast<unsigned>(std::min<int64_t>(
++                    static_cast<int64_t>(std::max(1, w.sm_count)) * 8, (n4_wo + 255) / 256));
++                k_zero_u32<<<1, 1, 0, w.stream>>>(w.d_amax_u32);
++                kernels::k_attn_gate_amax<<<ag_blks, 256, 0, w.stream>>>(w.attn_out, w.attn_gate, tot_wo, w.d_amax_u32);
++                GLIMMER_CUDA_CHECK(cudaGetLastError());
++                pre_wo_amax = PrecomputedAmax{w.attn_out, tot_wo, w.d_amax_u32};
++                pre_wo_amax_ptr = &pre_wo_amax;
+             } else {
+-                kernels::k_attn_gate<<<(T * q_dim + 255) / 256, 256, 0, w.stream>>>(w.attn_out, w.attn_gate, T * q_dim);
++                const int64_t tot_wo = static_cast<int64_t>(T) * static_cast<int64_t>(q_dim);
++                const int64_t n4_wo = (tot_wo + 3) >> 2;
++                kernels::k_attn_gate_amax<<<static_cast<unsigned>((n4_wo + 255) / 256), 256, 0, w.stream>>>(
++                    w.attn_out, w.attn_gate, tot_wo, nullptr);
+             }
+             if (time_attn) {
+                 cudaEventRecord(ev_op1.get(), w.stream);
+@@ -5980,9 +6164,11 @@ struct GlimmerEngine::Impl {
+             }
+ 
+             prof_op_cat = 2;
+-            project(w, lw.wo, w.attn_out, w.branch, T, reuse_wo);
++            project(w, lw.wo, w.attn_out, w.branch, T, reuse_wo, false, pre_wo_amax_ptr);
+ 
+-            // Post-attention norm (post_norm_eps = 1e-8f) + FFN pre-norm (rms_eps = 1e-5f) + fused Q8_1!
++            // Post-attention norm (post_norm_eps = 1e-8f) + FFN pre-norm (rms_eps = 1e-5f) + fused Q8_1 / FP8 amax!
++            PrecomputedAmax pre_ffn_amax{};
++            const PrecomputedAmax* pre_ffn_amax_ptr = nullptr;
+             const bool ffn_in_q8 = !lw.host_ffn.active() && will_use_q8_1_proj(w, lw.wffn_gate, T, false);
+             if (ffn_in_q8) {
+                 kernels::launch_residual_rmsnorm_q8_1(
+@@ -5991,6 +6177,22 @@ struct GlimmerEngine::Impl {
+                     T, H, cfg.post_norm_eps, cfg.rms_eps, w.stream);
+                 w.q8_1_valid = true;
+                 w.x_f16_fmt = ActBufFormat::Invalid;
++            } else if (fuse_norm_amax && !lw.host_ffn.active() && T > 64 &&
++                       use_fp8_prefill && allow_fp8_tc(w) &&
++                       ada_sm89::is_ada_sm89(w.sm_major, w.sm_minor) && w.d_amax_u32 != nullptr) {
++                k_zero_u32<<<1, 1, 0, w.stream>>>(w.d_amax_u32);
++                if (kernels::launch_residual_rmsnorm_amax(
++                        w.res, w.branch, lw.post_attn_norm.d_ptr, lw.ffn_norm.d_ptr, w.x_norm,
++                        T, H, cfg.post_norm_eps, cfg.rms_eps, w.d_amax_u32, w.stream)) {
++                    pre_ffn_amax = PrecomputedAmax{w.x_norm, static_cast<int64_t>(T) * static_cast<int64_t>(H), w.d_amax_u32};
++                    pre_ffn_amax_ptr = &pre_ffn_amax;
++                } else {
++                    kernels::launch_residual_rmsnorm(
++                        w.res, w.branch, lw.post_attn_norm.d_ptr, lw.ffn_norm.d_ptr, w.x_norm,
++                        T, H, cfg.post_norm_eps, cfg.rms_eps, w.stream);
++                }
++                w.q8_1_valid = false;
++                w.x_f16_fmt = ActBufFormat::Invalid;
+             } else {
+                 kernels::launch_residual_rmsnorm(
+                     w.res, w.branch, lw.post_attn_norm.d_ptr, lw.ffn_norm.d_ptr, w.x_norm,
+@@ -6006,7 +6208,8 @@ struct GlimmerEngine::Impl {
+             const bool emit_next_q8 =
+                 last_layer ? next_lm_wants_q8_1(w, T, logit_mode, false)
+                            : (!cross && will_use_q8_1_proj(w, model.layers[l + 1].wq, T, false));
+-            run_ffn_and_post_norm(w, l, lw, T, next_w, /*is_batched_decode=*/false, emit_next_q8);
++            run_ffn_and_post_norm(w, l, lw, T, next_w, /*is_batched_decode=*/false, emit_next_q8,
++                                  pre_ffn_amax_ptr, (!last_layer && !cross) ? &next_layer_amax : nullptr);
+ 
+             if (is_tap_layer) {
+                 auto& tw = ws[model.draft_device];
+@@ -6106,7 +6309,8 @@ struct GlimmerEngine::Impl {
+     }
+ 
+     void forward_target(const int32_t* token_ids, int T, int pos0,
+-                        LogitMode logit_mode, bool capture_taps) {
++                        LogitMode logit_mode, bool capture_taps,
++                        const SpecTree16* spec_tree = nullptr) {
+         if (paged_batch_active) {
+             if (batch_active_count_impl() > 0) {
+                 throw std::runtime_error("Cannot run solo forward_target while batch slots are active");
+@@ -6124,11 +6328,31 @@ struct GlimmerEngine::Impl {
+         if (gpu_emb) {
+             wait_h_tok();
+             std::memcpy(h_tok_ids.get(), token_ids, static_cast<size_t>(T) * sizeof(int32_t));
++            const bool want_linear_tree = (spec_tree == nullptr || spec_tree->is_linear);
++            const bool need_tree_h2d = (T == kMaxDraft) && (!want_linear_tree || !device_tree_is_linear);
++            if (need_tree_h2d) {
++                if (!want_linear_tree) {
++                    std::memcpy(h_tree_depths.get(), spec_tree->depths, 16u * sizeof(int32_t));
++                    std::memcpy(h_tree_masks.get(),  spec_tree->masks,  16u * sizeof(uint16_t));
++                } else {
++                    for (int i = 0; i < 16; ++i) {
++                        h_tree_depths.get()[i] = i;
++                        h_tree_masks.get()[i]  = static_cast<uint16_t>((1u << (i + 1)) - 1u);
++                    }
++                }
++            }
+             GLIMMER_CUDA_CHECK(cudaSetDevice(0));
+             kernels::k_set_int<<<1, 1, 0, ws[0].stream>>>(ws[0].d_pos, pos0);
+             GLIMMER_CUDA_CHECK(cudaMemcpyAsync(ws[0].d_tok_ids, h_tok_ids.get(),
+                                                static_cast<size_t>(T) * sizeof(int32_t),
+                                                cudaMemcpyHostToDevice, ws[0].stream));
++            if (need_tree_h2d) {
++                GLIMMER_CUDA_CHECK(cudaMemcpyAsync(ws[0].d_tree_depths, h_tree_depths.get(),
++                                                   16u * sizeof(int32_t), cudaMemcpyHostToDevice, ws[0].stream));
++                GLIMMER_CUDA_CHECK(cudaMemcpyAsync(ws[0].d_tree_masks, h_tree_masks.get(),
++                                                   16u * sizeof(uint16_t), cudaMemcpyHostToDevice, ws[0].stream));
++                device_tree_is_linear = want_linear_tree;
++            }
+             GLIMMER_CUDA_CHECK(cudaEventRecord(ws[0].ev_tok_h2d.get(), ws[0].stream));
+             h_tok_busy = true;
+         } else {
+@@ -6533,10 +6757,17 @@ struct GlimmerEngine::Impl {
+         GLIMMER_CUDA_CHECK(cudaSetDevice(td));
+         const float inv_temp = 1.0f / std::max(1e-5f, opts.temperature);
+         const uint64_t step_seed = rng();
++        static const bool fast_verify = parse_env_bool(std::getenv("GLIMMER_FAST_VERIFY"), true);
++        const kernels::DraftCand* pre_p8 = nullptr;
++        if (fast_verify && w.verify_top64_part != nullptr && opts.top_k > 0 && opts.top_k <= 64 && opts.top_k < vocab) {
++            kernels::k_extract_top64_part8<<<dim3(static_cast<unsigned>(count), 8u), 256, 0, w.stream>>>(
++                w.logits, w.verify_top64_part, vocab, opts.top_k);
++            pre_p8 = w.verify_top64_part;
++        }
+         kernels::k_verify_leviathan<<<static_cast<unsigned>(count), 256, 0, w.stream>>>(
+             w.logits, w.df_ids, w.df_cands, w.df_cand_q,
+             w.argmax_ids, w.df_accept, vocab, inv_temp,
+-            opts.top_k, opts.top_p, opts.min_p, step_seed, step_idx);
++            opts.top_k, opts.top_p, opts.min_p, step_seed, step_idx, pre_p8);
+         GLIMMER_CUDA_CHECK(cudaMemcpyAsync(h_out_ids.get(), w.argmax_ids,
+                                            static_cast<size_t>(count) * sizeof(int32_t),
+                                            cudaMemcpyDeviceToHost, w.stream));
+@@ -6549,6 +6780,145 @@ struct GlimmerEngine::Impl {
          return std::vector<int32_t>(h_out_ids.get(), h_out_ids.get() + count);
      }
  
@@ -262,10 +985,17 @@ index 72c7d8706..5e397709e 100644
 +        GLIMMER_CUDA_CHECK(cudaSetDevice(td));
 +        const float inv_temp = 1.0f / std::max(1e-5f, opts.temperature);
 +        const uint64_t step_seed = rng();
++        static const bool fast_verify = parse_env_bool(std::getenv("GLIMMER_FAST_VERIFY"), true);
++        const kernels::DraftCand* pre_p8 = nullptr;
++        if (fast_verify && w.verify_top64_part != nullptr && opts.top_k > 0 && opts.top_k <= 64 && opts.top_k < vocab) {
++            kernels::k_extract_top64_part8<<<dim3(static_cast<unsigned>(count), 8u), 256, 0, w.stream>>>(
++                w.logits, w.verify_top64_part, vocab, opts.top_k);
++            pre_p8 = w.verify_top64_part;
++        }
 +        kernels::k_verify_leviathan<<<static_cast<unsigned>(count), 256, 0, w.stream>>>(
 +            w.logits, nullptr, nullptr, nullptr,
 +            w.argmax_ids, nullptr, vocab, inv_temp,
-+            opts.top_k, opts.top_p, opts.min_p, step_seed, step_idx);
++            opts.top_k, opts.top_p, opts.min_p, step_seed, step_idx, pre_p8);
 +        GLIMMER_CUDA_CHECK(cudaGetLastError());
 +        GLIMMER_CUDA_CHECK(cudaMemcpyAsync(h_out_ids.get(), w.argmax_ids,
 +                                           static_cast<size_t>(count) * sizeof(int32_t),
@@ -279,10 +1009,135 @@ index 72c7d8706..5e397709e 100644
 +        return std::vector<int32_t>(h_out_ids.get(), h_out_ids.get() + count);
 +    }
 +
++    // 100% Unbiased Tree Speculative Verification + In-Place KV & Tap Path Compaction (T=16)
++    void verify_and_compact_tree16(const SpecTree16& tree, int pos0,
++                                   const SampleOptions& opts, bool greedy,
++                                   std::mt19937_64& rng, uint32_t step_idx,
++                                   std::vector<int32_t>& out_committed_tokens,
++                                   int& out_accepted) {
++        const int td = model.num_gpus - 1;
++        auto& w = ws[td];
++        const int vocab = model.cfg.vocab_size;
++        GLIMMER_CUDA_CHECK(cudaSetDevice(td));
++
++        std::vector<int32_t> sampled;
++        if (greedy) {
++            sampled = verify_tokens_greedy(16);
++        } else {
++            static const bool fast_verify = parse_env_bool(std::getenv("GLIMMER_FAST_VERIFY"), true);
++            const float inv_temp = 1.0f / std::max(1e-5f, opts.temperature);
++            const uint64_t step_seed = rng();
++            const kernels::DraftCand* pre_p8 = nullptr;
++            if (fast_verify && w.verify_top64_part != nullptr && opts.top_k > 0 && opts.top_k <= 64 && opts.top_k < vocab) {
++                kernels::k_extract_top64_part8<<<dim3(16u, 8u), 256, 0, w.stream>>>(
++                    w.logits, w.verify_top64_part, vocab, opts.top_k);
++                pre_p8 = w.verify_top64_part;
++            }
++            kernels::k_verify_leviathan<<<16u, 256, 0, w.stream>>>(
++                w.logits, nullptr, nullptr, nullptr,
++                w.argmax_ids, nullptr, vocab, inv_temp,
++                opts.top_k, opts.top_p, opts.min_p, step_seed, step_idx, pre_p8);
++            GLIMMER_CUDA_CHECK(cudaGetLastError());
++            GLIMMER_CUDA_CHECK(cudaMemcpyAsync(h_out_ids.get(), w.argmax_ids,
++                                               16u * sizeof(int32_t),
++                                               cudaMemcpyDeviceToHost, w.stream));
++            GLIMMER_CUDA_CHECK(cudaStreamSynchronize(w.stream));
++            sampled.assign(h_out_ids.get(), h_out_ids.get() + 16);
++        }
++
++        // Walk accepted path through the speculative tree from root node 0
++        int path_nodes[16];
++        int path_len = 0;
++        out_committed_tokens.clear();
++        int cur = 0;
++        while (path_len < 16) {
++            path_nodes[path_len++] = cur;
++            const int32_t tok_emitted = sampled[static_cast<size_t>(cur)];
++            out_committed_tokens.push_back(tok_emitted);
++            int nxt = -1;
++            for (int cand_node = cur + 1; cand_node < 16; ++cand_node) {
++                if (tree.parents[cand_node] == cur && tree.ids[cand_node] == tok_emitted) {
++                    nxt = cand_node;
++                    break;
++                }
++            }
++            if (nxt < 0) break;
++            cur = nxt;
++        }
++        out_accepted = path_len - 1;
++
++        // Check if any accepted node index differs from linear slot [0..path_len-1]
++        bool need_compact = false;
++        for (int i = 1; i < path_len; ++i) {
++            if (path_nodes[i] != i) { need_compact = true; break; }
++        }
++        if (!need_compact) return;
++
++        // Single-kernel 1-wave compaction of all <=64 layers KV + DFlash taps (zero H2D, zero extra VRAM)
++        const auto& cfg = model.cfg;
++        if (cfg.n_layers > 64) {
++            throw std::runtime_error("k_compact_tree_kv_and_taps supports at most 64 layers");
++        }
++        kernels::TreeCompactParams cp{};
++        cp.taps = reinterpret_cast<uint8_t*>(w.taps);
++        cp.row_bytes_swa = static_cast<uint32_t>(kv_row_bytes_for_mode(swa_kv_mode, cfg.n_kv, cfg.head_dim));
++        cp.row_bytes_glb = static_cast<uint32_t>(kv_row_bytes_for_mode(global_kv_mode, cfg.n_kv, cfg.head_dim));
++        cp.row_bytes_tap = static_cast<uint32_t>(5ULL * static_cast<size_t>(cfg.n_embd) * sizeof(float));
++        cp.n_layers = cfg.n_layers;
++        cp.swa_cap = target_swa_ring_cap;
++        cp.pos0 = pos0;
++        cp.is_swa_mask = 0ull;
++        for (int l = 0; l < cfg.n_layers; ++l) {
++            const bool use_rope = (cfg.sw_pattern[l] != 0);
++            if (use_rope) cp.is_swa_mask |= (1ull << l);
++            const KvMode lkv = use_rope ? swa_kv_mode : global_kv_mode;
++            cp.ck[l] = (lkv == KvMode::Fp16)
++                ? reinterpret_cast<uint8_t*>(w.cache_k[l])
++                : reinterpret_cast<uint8_t*>(w.cache_k8[l]);
++            cp.cv[l] = (lkv == KvMode::Fp16)
++                ? reinterpret_cast<uint8_t*>(w.cache_v[l])
++                : reinterpret_cast<uint8_t*>(w.cache_v8[l]);
++        }
++        cp.n_moves = 0;
++        for (int i = 1; i < path_len; ++i) {
++            if (path_nodes[i] != i) {
++                cp.dst_idx[cp.n_moves] = static_cast<uint8_t>(i);
++                cp.src_idx[cp.n_moves] = static_cast<uint8_t>(path_nodes[i]);
++                ++cp.n_moves;
++            }
++        }
++        if (cp.n_moves > 0) {
++            kernels::k_compact_tree_kv_and_taps<<<static_cast<unsigned>(cfg.n_layers + 1), 256, 0, w.stream>>>(cp);
++            GLIMMER_CUDA_CHECK(cudaGetLastError());
++        }
++    }
++
      std::vector<int32_t> verify_tokens_ze(int count, const int32_t* h_draft_ids,
                                            const SampleOptions& opts, uint64_t ze_seed,
                                            uint64_t abs_pos0, int& out_accepted) {
-@@ -8726,8 +8839,12 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+@@ -6976,7 +7346,7 @@ struct GlimmerEngine::Impl {
+         }
+     }
+ 
+-    std::vector<int32_t> draft_propose(int32_t anchor_id, int df_pos) {
++    std::vector<int32_t> draft_propose(int32_t anchor_id, int df_pos, SpecTree16* out_tree = nullptr, float tree_tau = 1.2f, int tree_max_br = 4) {
+         const auto& dc = model.df_cfg;
+         const int M = dc.block_size; // 16
+         const int H = dc.n_embd;
+@@ -7032,6 +7402,12 @@ struct GlimmerEngine::Impl {
+                 cudaMemcpyDeviceToHost, w.stream));
+             GLIMMER_CUDA_CHECK(cudaStreamSynchronize(w.stream));
+ 
++            if (out_tree != nullptr && M == 16) {
++                host_selector.select_tree16(
++                    h_df_cands.get(), h_df_gate.get(),
++                    anchor_id, h_df_cand_cnt.get(), tree_tau, tree_max_br, *out_tree);
++                return std::vector<int32_t>(out_tree->ids, out_tree->ids + 16);
++            }
+             host_selector.select_chain15(
+                 h_df_cands.get(), h_df_gate.get(),
+                 h_df_ids_sel.get(), h_df_cand_q_sel.get(),
+@@ -8726,8 +9102,12 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
      double prof_draft_s = 0.0, prof_target_s = 0.0, prof_taps_s = 0.0;
  
      // Decoupled Suffix Lookahead: runs cleanly standalone (NO DFlash-2 required) AND chained ahead of DFlash-2!
@@ -296,7 +1151,7 @@ index 72c7d8706..5e397709e 100644
          const auto& suf_seed = (penalty_prompt_override != nullptr && !penalty_prompt_override->empty())
                                     ? *penalty_prompt_override
                                     : prompt_ids;
-@@ -8802,7 +8919,7 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+@@ -8802,7 +9182,7 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
              if (suffix_active && max_allowed_width >= 2) {
                  sp = impl_->suffix.peek_result(tok, std::min(64, max_allowed_width));
              }
@@ -305,7 +1160,7 @@ index 72c7d8706..5e397709e 100644
                  // Wide-64 linear suffix fast path (skips DFlash-2 draft; syncs DFlash-2 taps after verify).
                  draft_ids.resize(64u);
                  draft_ids[0] = tok;
-@@ -8814,7 +8931,7 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+@@ -8814,7 +9194,7 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
                  for (int i = copy_n; i < 63; ++i) draft_ids[static_cast<size_t>(1 + i)] = pad_tok;
                  from_suffix = true;
                  ++stats.suffix_rounds;
@@ -314,7 +1169,7 @@ index 72c7d8706..5e397709e 100644
                  // Wide-32 linear suffix fast path (skips DFlash-2 draft; syncs DFlash-2 taps after verify).
                  draft_ids.resize(32u);
                  draft_ids[0] = tok;
-@@ -8829,7 +8946,9 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+@@ -8829,7 +9209,9 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
              } else if (sp.has_draft()) {
                  const int w_suf = SuffixDrafter::adaptive_width(
                      1 + sp.draft_len, std::min(rem_ctx, impl_->model.df_cfg.block_size));
@@ -325,7 +1180,71 @@ index 72c7d8706..5e397709e 100644
                  if (w_suf >= 4 && high_conf) {
                      draft_ids.resize(static_cast<size_t>(w_suf));
                      draft_ids[0] = tok;
-@@ -8981,6 +9100,9 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+@@ -8951,9 +9333,34 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+                     }
+                 }
+             }
++            static const bool tree_spec_on = parse_env_bool(std::getenv("GLIMMER_TREE_SPEC"), true);
++            static const float tree_tau = []() {
++                const char* v = std::getenv("GLIMMER_TREE_TAU");
++                if (!v || !*v) return 0.8f;
++                char* endp = nullptr;
++                const float f = std::strtof(v, &endp);
++                return (endp != v && std::isfinite(f) && f >= 0.05f && f <= 20.0f) ? f : 0.8f;
++            }();
++            static const int tree_max_br = []() {
++                int v = 4;
++                return parse_env_int_strict(std::getenv("GLIMMER_TREE_MAX_BR"), 1, 16, v) ? v : 4;
++            }();
++            const bool use_tree_round = (!from_suffix && tree_spec_on && df_verify_w == 16 &&
++                                         impl_->model.num_gpus == 1 && !impl_->paged_batch_active &&
++                                         impl_->can_gpu_embed() && impl_->use_kv_split &&
++                                         impl_->ws[0].kv_part_o != nullptr &&
++                                         fatc::available(impl_->ws[0].sm_major, impl_->ws[0].sm_minor) &&
++                                         fatc::supports_kv_fmt(static_cast<int>(impl_->swa_kv_fmt)) &&
++                                         fatc::supports_kv_fmt(static_cast<int>(impl_->global_kv_fmt)) &&
++                                         cfg.n_head == 32 && cfg.n_kv == 2 && cfg.head_dim == 128 &&
++                                         impl_->model.selector_on_host && impl_->host_selector.ready() &&
++                                         !impl_->use_ze_spec && !pen_on && pos + 16 <= impl_->max_ctx &&
++                                         (impl_->target_sw_win <= 0 || impl_->target_swa_ring_cap >= impl_->target_sw_win + 16));
++            SpecTree16 round_tree{};
++            std::vector<int32_t> tree_committed;
+             if (!from_suffix) {
+-                draft_ids = impl_->draft_propose(tok, pos);
+-                if (static_cast<int>(draft_ids.size()) > df_verify_w) {
++                draft_ids = impl_->draft_propose(tok, pos, use_tree_round ? &round_tree : nullptr, tree_tau, tree_max_br);
++                if (!use_tree_round && static_cast<int>(draft_ids.size()) > df_verify_w) {
+                     draft_ids.resize(static_cast<size_t>(df_verify_w));
+                 }
+             }
+@@ -8962,12 +9369,23 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
+ 
+             impl_->ensure_kv_mapped(pos + W);
+             impl_->forward_target(draft_ids.data(), W, pos,
+-                                  greedy_fast ? LogitMode::AllGreedyArgmax : LogitMode::AllRaw,
+-                                  /*capture_taps=*/true);
++                                  (greedy_fast && !use_tree_round) ? LogitMode::AllGreedyArgmax : LogitMode::AllRaw,
++                                  /*capture_taps=*/true,
++                                  use_tree_round ? &round_tree : nullptr);
+ 
+             int accepted = 0;
+             std::vector<int32_t> verified;
+-            if (greedy_fast) {
++            if (use_tree_round) {
++                impl_->verify_and_compact_tree16(
++                    round_tree, pos, opts, opts.temperature <= 0.0f,
++                    rng, static_cast<uint32_t>(stats.rounds), tree_committed, accepted);
++                // Reformat draft_ids[1..accepted] + verified[accepted] so downstream commit loop works untouched!
++                for (int i = 0; i < accepted; ++i) {
++                    draft_ids[static_cast<size_t>(i + 1)] = tree_committed[static_cast<size_t>(i)];
++                }
++                verified.assign(static_cast<size_t>(accepted + 1), 0);
++                verified[static_cast<size_t>(accepted)] = tree_committed[static_cast<size_t>(accepted)];
++            } else if (greedy_fast) {
+                 verified = impl_->read_argmax_ids(W);
+                 while (accepted < W - 1 && verified[static_cast<size_t>(accepted)] == draft_ids[static_cast<size_t>(accepted + 1)]) {
+                     ++accepted;
+@@ -8981,6 +9399,9 @@ std::vector<int32_t> GlimmerEngine::generate_with_prefix_cache(
                      }
                  } else if (impl_->use_ze_spec) {
                      verified = impl_->verify_tokens_ze(W, draft_ids.data(), opts, ze_seed, static_cast<uint64_t>(pos), accepted);
@@ -335,11 +1254,424 @@ index 72c7d8706..5e397709e 100644
                  } else {
                      verified = impl_->verify_tokens_leviathan(W, opts, rng, static_cast<uint32_t>(stats.rounds), accepted);
                  }
+diff --git a/engine/src/glimmer/glimmer_flash_attn_tc.cuh b/engine/src/glimmer/glimmer_flash_attn_tc.cuh
+index a68e9f2d0..a80d18e83 100644
+--- a/engine/src/glimmer/glimmer_flash_attn_tc.cuh
++++ b/engine/src/glimmer/glimmer_flash_attn_tc.cuh
+@@ -1055,7 +1055,9 @@ __global__ void __launch_bounds__(128, 2) k_gqa16_splitk_tc(
+     float* __restrict__ part_l,
+     const int* __restrict__ d_pos,
+     int T, int n_head, int n_kv, int sw_win, int kv_cap,
+-    bool causal, float scale, int num_splits, int split_stride) {
++    bool causal, float scale, int num_splits, int split_stride,
++    const int32_t* __restrict__ d_tree_depths = nullptr,
++    const uint16_t* __restrict__ d_tree_masks = nullptr) {
+ #if GLIMMER_FATC_SM80
+     __shared__ SplitTcSmem sm;
+ 
+@@ -1074,7 +1076,16 @@ __global__ void __launch_bounds__(128, 2) k_gqa16_splitk_tc(
+     const int c = lane & 3;
+     const int kv_mask = sw_pow2_mask(kv_cap);
+ 
+-    const int min_end_p = causal ? (pos0 + row0 + 1) : pos0;
++    const bool has_tree = (causal && d_tree_depths != nullptr && d_tree_masks != nullptr && T <= 16);
++    int min_depth_tile = row0;
++    if (has_tree) {
++        min_depth_tile = d_tree_depths[row0];
++        for (int r = 1; r < tile_r; ++r) {
++            const int dr = d_tree_depths[row0 + r];
++            if (dr < min_depth_tile) min_depth_tile = dr;
++        }
++    }
++    const int min_end_p = causal ? (pos0 + min_depth_tile + 1) : pos0;
+     const int max_end_p = causal ? (pos0 + row0 + tile_r) : pos0;
+     const int min_p0 = (sw_win > 0 && min_end_p > sw_win) ? (min_end_p - sw_win) : 0;
+     const int n_pos_tile = max(0, max_end_p - min_p0);
+@@ -1117,8 +1128,11 @@ __global__ void __launch_bounds__(128, 2) k_gqa16_splitk_tc(
+         }
+     }
+ 
++    const int depth_r = (has_tree && compute) ? d_tree_depths[row] : row;
++    const uint16_t tmask_r = (has_tree && compute) ? d_tree_masks[row] : 0u;
++    const int log_end_r = causal ? (pos0 + depth_r + 1) : pos0;
+     const int end_p_r = causal ? (pos0 + row + 1) : pos0;
+-    const int p0_r = (sw_win > 0 && end_p_r > sw_win) ? (end_p_r - sw_win) : 0;
++    const int p0_r = (sw_win > 0 && log_end_r > sw_win) ? (log_end_r - sw_win) : 0;
+ 
+     float mrA = -1e30f, mrB = -1e30f;
+     float lrA = 0.0f, lrB = 0.0f;
+@@ -1156,9 +1170,10 @@ __global__ void __launch_bounds__(128, 2) k_gqa16_splitk_tc(
+             }
+ 
+             float mxA = -1e30f, mxB = -1e30f;
++            const int fast_end_p = has_tree ? pos0 : end_p_r;
+             const bool tile_all_ok = (tile + kSplitTile <= sp_end) &&
+                                      (min_p0 + tile >= p0_r) &&
+-                                     (min_p0 + tile + kSplitTile <= end_p_r);
++                                     (min_p0 + tile + kSplitTile <= fast_end_p);
+             if (tile_all_ok) {
+ #pragma unroll
+                 for (int n = 0; n < 4; ++n) {
+@@ -1172,7 +1187,15 @@ __global__ void __launch_bounds__(128, 2) k_gqa16_splitk_tc(
+                     for (int e = 0; e < 2; ++e) {
+                         const int j = 8 * n + 2 * c + e;
+                         const int abs_k = min_p0 + tile + j;
+-                        const bool ok = (tile + j < sp_end) && (abs_k >= p0_r) && (abs_k < end_p_r);
++                        bool ok = false;
++                        if (tile + j < sp_end) {
++                            if (has_tree && abs_k >= pos0) {
++                                const int b = abs_k - pos0;
++                                ok = (b < 16) && (((tmask_r >> b) & 1u) != 0u) && (sw_win <= 0 || (pos0 + d_tree_depths[b]) >= p0_r);
++                            } else {
++                                ok = (abs_k >= p0_r) && (abs_k < end_p_r);
++                            }
++                        }
+                         const float a = ok ? sc[n][e] : -1e30f;
+                         const float b = ok ? sc[n][2 + e] : -1e30f;
+                         sc[n][e] = a;
+@@ -1274,7 +1297,7 @@ __global__ void __launch_bounds__(128, 2) k_gqa16_splitk_tc(
+ #else
+     (void)q; (void)cache_k; (void)cache_v; (void)part_o; (void)part_m; (void)part_l;
+     (void)d_pos; (void)T; (void)n_head; (void)n_kv; (void)sw_win; (void)kv_cap;
+-    (void)causal; (void)scale; (void)num_splits; (void)split_stride;
++    (void)causal; (void)scale; (void)num_splits; (void)split_stride; (void)d_tree_depths; (void)d_tree_masks;
+ #endif
+ }
+ 
+@@ -2028,7 +2051,9 @@ inline bool launch_gqa16_splitk_tc(
+     const int* d_pos, int T, int n_head, int n_kv, int head_dim,
+     int sw_win, int kv_cap, bool causal, float scale,
+     int num_splits, int sm_major, cudaStream_t stream,
+-    int split_stride = 0) {
++    int split_stride = 0,
++    const int32_t* d_tree_depths = nullptr,
++    const uint16_t* d_tree_masks = nullptr) {
+     if (sm_major < 8 || !q || !cache_k || !cache_v || !part_o || !part_m || !part_l || !d_pos) return false;
+     if (T <= 0 || head_dim != detail::kHeadDim || n_kv <= 0 || n_head != n_kv * 16) return false;
+     if (num_splits <= 0 || num_splits > 96 || !supports_kv_fmt(kv_fmt)) return false;
+@@ -2041,7 +2066,7 @@ inline bool launch_gqa16_splitk_tc(
+ 
+ #define GLIMMER_FATC_SPLIT16_LAUNCH(FMT, RT) \
+     detail::k_gqa16_splitk_tc<FMT, RT><<<dim3(static_cast<unsigned>(n_kv), static_cast<unsigned>((T + (RT) - 1) / (RT)), static_cast<unsigned>(num_splits)), 128, 0, stream>>>( \
+-        q, cache_k, cache_v, part_o, part_m, part_l, d_pos, T, n_head, n_kv, sw_win, kv_cap, causal, scale, num_splits, eff_stride)
++        q, cache_k, cache_v, part_o, part_m, part_l, d_pos, T, n_head, n_kv, sw_win, kv_cap, causal, scale, num_splits, eff_stride, d_tree_depths, d_tree_masks)
+ 
+     if (T == 1) {
+         switch (kv_fmt) {
 diff --git a/engine/src/glimmer/glimmer_kernels.cuh b/engine/src/glimmer/glimmer_kernels.cuh
-index 8bdfbd1e1..293c0481a 100644
+index 8bdfbd1e1..32a853241 100644
 --- a/engine/src/glimmer/glimmer_kernels.cuh
 +++ b/engine/src/glimmer/glimmer_kernels.cuh
-@@ -4268,6 +4268,66 @@ __global__ void k_swiglu_inplace(float* __restrict__ gate_io, const float* __res
+@@ -341,6 +341,146 @@ inline void launch_residual_rmsnorm(float* res, const float* branch, const float
+     launch_residual_rmsnorm(res, branch, post_w, next_w, out_norm, T, n_embd, 1e-8f, eps, s);
+ }
+ 
++template <int kBlock, int kMaxV4>
++__global__ void __launch_bounds__(kBlock) k_residual_rmsnorm_vec_amax(
++    float* __restrict__ res,
++    const float* __restrict__ branch,
++    const float* __restrict__ post_w,
++    const float* __restrict__ next_w,
++    float* __restrict__ out_norm,
++    int n_embd, float post_eps, float pre_eps,
++    uint32_t* __restrict__ d_amax_u32) {
++    constexpr int kWarps = kBlock >> 5;
++    const int row = static_cast<int>(blockIdx.x);
++    const int tid = static_cast<int>(threadIdx.x);
++    const int lane = tid & 31;
++    const int warp = tid >> 5;
++    const int n4 = n_embd >> 2;
++
++    float4* rr4 = reinterpret_cast<float4*>(res + static_cast<size_t>(row) * n_embd);
++    const float4* br4 = reinterpret_cast<const float4*>(branch + static_cast<size_t>(row) * n_embd);
++    const float4* pw4 = reinterpret_cast<const float4*>(post_w);
++    const float4* nw4 = reinterpret_cast<const float4*>(next_w);
++    float4* yr4 = reinterpret_cast<float4*>(out_norm + static_cast<size_t>(row) * n_embd);
++
++    float4 reg[kMaxV4];
++    float bsum = 0.0f;
++#pragma unroll
++    for (int k = 0; k < kMaxV4; ++k) {
++        const int idx = tid + k * kBlock;
++        if (idx < n4) {
++            const float4 b = br4[idx];
++            reg[k] = b;
++            bsum = fmaf(b.x, b.x, fmaf(b.y, b.y, fmaf(b.z, b.z, fmaf(b.w, b.w, bsum))));
++        }
++    }
++    __shared__ float warp_sum_b[32];
++    __shared__ float warp_sum_r[32];
++#pragma unroll
++    for (int d = 16; d > 0; d >>= 1) bsum += __shfl_xor_sync(0xffffffffu, bsum, d);
++    if (lane == 0) warp_sum_b[warp] = bsum;
++    __syncthreads();
++    if (warp == 0) {
++        float tot = (lane < kWarps) ? warp_sum_b[lane] : 0.0f;
++#pragma unroll
++        for (int d = 16; d > 0; d >>= 1) tot += __shfl_xor_sync(0xffffffffu, tot, d);
++        __syncwarp();
++        if (lane == 0) warp_sum_b[0] = rsqrtf(tot / static_cast<float>(n_embd) + post_eps);
++    }
++    __syncthreads();
++    const float binv = warp_sum_b[0];
++
++    float rsum = 0.0f;
++#pragma unroll
++    for (int k = 0; k < kMaxV4; ++k) {
++        const int idx = tid + k * kBlock;
++        if (idx < n4) {
++            const float4 r = rr4[idx];
++            const float4 pw = __ldg(pw4 + idx);
++            const float4 b = reg[k];
++            float4 u;
++            u.x = r.x + b.x * binv * pw.x;
++            u.y = r.y + b.y * binv * pw.y;
++            u.z = r.z + b.z * binv * pw.z;
++            u.w = r.w + b.w * binv * pw.w;
++            rr4[idx] = u;
++            reg[k] = u;
++            rsum = fmaf(u.x, u.x, fmaf(u.y, u.y, fmaf(u.z, u.z, fmaf(u.w, u.w, rsum))));
++        }
++    }
++#pragma unroll
++    for (int d = 16; d > 0; d >>= 1) rsum += __shfl_xor_sync(0xffffffffu, rsum, d);
++    if (lane == 0) warp_sum_r[warp] = rsum;
++    __syncthreads();
++    if (warp == 0) {
++        float tot = (lane < kWarps) ? warp_sum_r[lane] : 0.0f;
++#pragma unroll
++        for (int d = 16; d > 0; d >>= 1) tot += __shfl_xor_sync(0xffffffffu, tot, d);
++        __syncwarp();
++        if (lane == 0) warp_sum_r[0] = rsqrtf(tot / static_cast<float>(n_embd) + pre_eps);
++    }
++    __syncthreads();
++    const float rinv = warp_sum_r[0];
++
++    float local_max = 0.0f;
++#pragma unroll
++    for (int k = 0; k < kMaxV4; ++k) {
++        const int idx = tid + k * kBlock;
++        if (idx < n4) {
++            const float4 nw = __ldg(nw4 + idx);
++            const float4 u = reg[k];
++            float4 y;
++            y.x = u.x * rinv * nw.x;
++            y.y = u.y * rinv * nw.y;
++            y.z = u.z * rinv * nw.z;
++            y.w = u.w * rinv * nw.w;
++            yr4[idx] = y;
++            const float ax = fabsf(y.x), ay = fabsf(y.y), az = fabsf(y.z), aw = fabsf(y.w);
++            if (isfinite(ax) && ax > local_max) local_max = ax;
++            if (isfinite(ay) && ay > local_max) local_max = ay;
++            if (isfinite(az) && az > local_max) local_max = az;
++            if (isfinite(aw) && aw > local_max) local_max = aw;
++        }
++    }
++#pragma unroll
++    for (int d = 16; d > 0; d >>= 1) {
++        local_max = fmaxf(local_max, __shfl_xor_sync(0xffffffffu, local_max, d));
++    }
++    if (lane == 0) warp_sum_b[warp] = local_max;
++    __syncthreads();
++    if (warp == 0) {
++        float m = (lane < kWarps) ? warp_sum_b[lane] : 0.0f;
++#pragma unroll
++        for (int d = 16; d > 0; d >>= 1) {
++            m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, d));
++        }
++        if (lane == 0 && m > 0.0f) {
++            atomicMax(d_amax_u32, __float_as_uint(m));
++        }
++    }
++}
++
++inline bool launch_residual_rmsnorm_amax(
++    float* res, const float* branch, const float* post_w, const float* next_w,
++    float* out_norm, int T, int n_embd, float post_eps, float pre_eps,
++    uint32_t* d_amax_u32, cudaStream_t s) {
++    if (!d_amax_u32 || T <= 0 || n_embd <= 0) return false;
++    const uintptr_t align = reinterpret_cast<uintptr_t>(res) | reinterpret_cast<uintptr_t>(branch) |
++                            reinterpret_cast<uintptr_t>(post_w) | reinterpret_cast<uintptr_t>(next_w) |
++                            reinterpret_cast<uintptr_t>(out_norm);
++    if ((n_embd & 3) == 0 && (align & 15u) == 0 && (n_embd >> 2) <= 2048) {
++        if (T <= 32) {
++            k_residual_rmsnorm_vec_amax<1024, 2><<<T, 1024, 0, s>>>(
++                res, branch, post_w, next_w, out_norm, n_embd, post_eps, pre_eps, d_amax_u32);
++        } else {
++            k_residual_rmsnorm_vec_amax<512, 4><<<T, 512, 0, s>>>(
++                res, branch, post_w, next_w, out_norm, n_embd, post_eps, pre_eps, d_amax_u32);
++        }
++        return cudaGetLastError() == cudaSuccess;
++    }
++    return false;
++}
++
+ // Portable cache-streaming (evict-first in L1/L2) global load helpers so long-context KV scans
+ // do not thrash L2 weight/activation caches. Uses scalar/uint2/uint32_t intrinsics for full
+ // CUDA 11/12/13 & SM70-SM121 overload portability.
+@@ -629,7 +769,7 @@ __global__ void k_qk_norm_rope_kv(float* __restrict__ q, const float* __restrict
+                                   __half* __restrict__ cache_k, __half* __restrict__ cache_v,
+                                   const int* __restrict__ d_pos, int max_seq, int n_head, int n_kv, int head_dim,
+                                   float eps, float rope_base, bool use_rope, int sw_win,
+-                                  bool interleaved_rope = true) {
++                                  bool interleaved_rope = true, const int* __restrict__ d_rope_off = nullptr) {
+     const int pos0 = *d_pos;
+     const int h = blockIdx.x;
+     const int row = blockIdx.y;
+@@ -669,7 +809,7 @@ __global__ void k_qk_norm_rope_kv(float* __restrict__ q, const float* __restrict
+     if (use_rope) {
+         const float freq = rope_inv_freq(tid, head_dim, rope_base);
+         float sn, cs;
+-        rope_sincos(pos0 + row, freq, sn, cs);
++        rope_sincos(pos0 + (d_rope_off ? d_rope_off[row] : static_cast<int>(row)), freq, sn, cs);
+         const float rx0 = x0 * cs - x1 * sn;
+         const float rx1 = x0 * sn + x1 * cs;
+         x0 = rx0;
+@@ -1017,7 +1157,7 @@ __global__ void k_qk_norm_rope_kv8(
+     int8_t* __restrict__ cache_k8, int8_t* __restrict__ cache_v8,
+     const int* __restrict__ d_pos, int n_head, int n_kv, int head_dim,
+     float eps, float rope_base, bool use_rope, int sw_win,
+-    bool interleaved_rope = true) {
++    bool interleaved_rope = true, const int* __restrict__ d_rope_off = nullptr) {
+     const int pos0 = *d_pos;
+     const int h = blockIdx.x;
+     const int row = blockIdx.y;
+@@ -1057,7 +1197,7 @@ __global__ void k_qk_norm_rope_kv8(
+     if (use_rope) {
+         const float freq = rope_inv_freq(tid, head_dim, rope_base);
+         float sn, cs;
+-        rope_sincos(pos0 + row, freq, sn, cs);
++        rope_sincos(pos0 + (d_rope_off ? d_rope_off[row] : static_cast<int>(row)), freq, sn, cs);
+         const float rx0 = x0 * cs - x1 * sn;
+         const float rx1 = x0 * sn + x1 * cs;
+         x0 = rx0;
+@@ -2455,7 +2595,7 @@ __global__ void k_qk_norm_rope_kvq(
+     uint8_t* __restrict__ cache_k, uint8_t* __restrict__ cache_v,
+     const int* __restrict__ d_pos, int n_head, int n_kv, int head_dim,
+     float eps, float rope_base, bool use_rope, int sw_win,
+-    bool interleaved_rope = true) {
++    bool interleaved_rope = true, const int* __restrict__ d_rope_off = nullptr) {
+     const int pos0 = *d_pos;
+     const int h = blockIdx.x;
+     const int row = blockIdx.y;
+@@ -2493,7 +2633,7 @@ __global__ void k_qk_norm_rope_kvq(
+     if (use_rope) {
+         const float freq = rope_inv_freq(tid, head_dim, rope_base);
+         float sn, cs;
+-        rope_sincos(pos0 + row, freq, sn, cs);
++        rope_sincos(pos0 + (d_rope_off ? d_rope_off[row] : static_cast<int>(row)), freq, sn, cs);
+         const float rx0 = x0 * cs - x1 * sn;
+         const float rx1 = x0 * sn + x1 * cs;
+         x0 = rx0; x1 = rx1;
+@@ -2987,7 +3127,7 @@ __global__ void __launch_bounds__(64) k_qk_norm_rope_kv_q4_1(
+     uint8_t* __restrict__ cache_k, uint8_t* __restrict__ cache_v,
+     const int* __restrict__ d_pos, int n_head, int n_kv, int head_dim,
+     float eps, float rope_base, bool use_rope, int sw_win,
+-    bool interleaved_rope = true) {
++    bool interleaved_rope = true, const int* __restrict__ d_rope_off = nullptr) {
+     const int pos0 = *d_pos;
+     const int h = static_cast<int>(blockIdx.x);
+     const int row = static_cast<int>(blockIdx.y);
+@@ -3026,7 +3166,7 @@ __global__ void __launch_bounds__(64) k_qk_norm_rope_kv_q4_1(
+     if (use_rope) {
+         const float freq = rope_inv_freq(tid, head_dim, rope_base);
+         float sn, cs;
+-        rope_sincos(pos0 + row, freq, sn, cs);
++        rope_sincos(pos0 + (d_rope_off ? d_rope_off[row] : static_cast<int>(row)), freq, sn, cs);
+         const float rx0 = x0 * cs - x1 * sn;
+         const float rx1 = x0 * sn + x1 * cs;
+         x0 = rx0; x1 = rx1;
+@@ -3093,7 +3233,7 @@ __global__ void __launch_bounds__(64) k_qk_norm_rope_kv_nvfp4(
+     uint8_t* __restrict__ cache_k, uint8_t* __restrict__ cache_v,
+     const int* __restrict__ d_pos, int n_head, int n_kv, int head_dim,
+     float eps, float rope_base, bool use_rope, int sw_win,
+-    bool interleaved_rope = true) {
++    bool interleaved_rope = true, const int* __restrict__ d_rope_off = nullptr) {
+     const int pos0 = *d_pos;
+     const int h = static_cast<int>(blockIdx.x);
+     const int row = static_cast<int>(blockIdx.y);
+@@ -3132,7 +3272,7 @@ __global__ void __launch_bounds__(64) k_qk_norm_rope_kv_nvfp4(
+     if (use_rope) {
+         const float freq = rope_inv_freq(tid, head_dim, rope_base);
+         float sn, cs;
+-        rope_sincos(pos0 + row, freq, sn, cs);
++        rope_sincos(pos0 + (d_rope_off ? d_rope_off[row] : static_cast<int>(row)), freq, sn, cs);
+         const float rx0 = x0 * cs - x1 * sn;
+         const float rx1 = x0 * sn + x1 * cs;
+         x0 = rx0; x1 = rx1;
+@@ -4240,6 +4380,71 @@ __global__ void k_attn_gate(float* __restrict__ attn_out, const float* __restric
+     }
+ }
+ 
++__global__ void __launch_bounds__(256) k_attn_gate_amax(
++    float* __restrict__ attn_out, const float* __restrict__ gate, int64_t total,
++    uint32_t* __restrict__ d_amax_u32) {
++    const int tid = static_cast<int>(threadIdx.x);
++    float local_max = 0.0f;
++    if (((reinterpret_cast<uintptr_t>(attn_out) | reinterpret_cast<uintptr_t>(gate)) & 15u) == 0u) {
++        const int64_t n4 = total >> 2;
++        const int64_t stride4 = static_cast<int64_t>(gridDim.x) * 256;
++        for (int64_t idx4 = static_cast<int64_t>(blockIdx.x) * 256 + tid; idx4 < n4; idx4 += stride4) {
++            float4 a = reinterpret_cast<const float4*>(attn_out)[idx4];
++            const float4 g = reinterpret_cast<const float4*>(gate)[idx4];
++            a.x *= 1.0f / (1.0f + expf(-g.x));
++            a.y *= 1.0f / (1.0f + expf(-g.y));
++            a.z *= 1.0f / (1.0f + expf(-g.z));
++            a.w *= 1.0f / (1.0f + expf(-g.w));
++            reinterpret_cast<float4*>(attn_out)[idx4] = a;
++            if (d_amax_u32) {
++                const float ax = fabsf(a.x), ay = fabsf(a.y), az = fabsf(a.z), aw = fabsf(a.w);
++                if (isfinite(ax) && ax > local_max) local_max = ax;
++                if (isfinite(ay) && ay > local_max) local_max = ay;
++                if (isfinite(az) && az > local_max) local_max = az;
++                if (isfinite(aw) && aw > local_max) local_max = aw;
++            }
++        }
++        if (blockIdx.x == 0 && tid == 0) {
++            for (int64_t i = n4 << 2; i < total; ++i) {
++                const float rv = attn_out[i] * (1.0f / (1.0f + expf(-gate[i])));
++                attn_out[i] = rv;
++                if (d_amax_u32) {
++                    const float av = fabsf(rv);
++                    if (isfinite(av) && av > local_max) local_max = av;
++                }
++            }
++        }
++    } else {
++        const int64_t stride = static_cast<int64_t>(gridDim.x) * 256;
++        for (int64_t i = static_cast<int64_t>(blockIdx.x) * 256 + tid; i < total; i += stride) {
++            const float rv = attn_out[i] * (1.0f / (1.0f + expf(-gate[i])));
++            attn_out[i] = rv;
++            if (d_amax_u32) {
++                const float av = fabsf(rv);
++                if (isfinite(av) && av > local_max) local_max = av;
++            }
++        }
++    }
++    if (!d_amax_u32) return;
++#pragma unroll
++    for (int d = 16; d > 0; d >>= 1) {
++        local_max = fmaxf(local_max, __shfl_xor_sync(0xffffffffu, local_max, d));
++    }
++    __shared__ float s_w[8];
++    if ((tid & 31) == 0) s_w[tid >> 5] = local_max;
++    __syncthreads();
++    if ((tid >> 5) == 0) {
++        float m = (tid < 8) ? s_w[tid] : 0.0f;
++#pragma unroll
++        for (int d = 4; d > 0; d >>= 1) {
++            m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, d));
++        }
++        if (tid == 0 && m > 0.0f) {
++            atomicMax(d_amax_u32, __float_as_uint(m));
++        }
++    }
++}
++
+ __global__ void k_swiglu(const float* __restrict__ gate, const float* __restrict__ up,
+                          float* __restrict__ out, int total) {
+     const int i = blockIdx.x * blockDim.x + threadIdx.x;
+@@ -4268,6 +4473,66 @@ __global__ void k_swiglu_inplace(float* __restrict__ gate_io, const float* __res
      }
  }
  
@@ -406,3 +1738,501 @@ index 8bdfbd1e1..293c0481a 100644
  __global__ void k_fill_mask_rows(float* __restrict__ df_x, const float* __restrict__ mask_emb, int M, int H) {
      const int idx4 = blockIdx.x * blockDim.x + threadIdx.x;
      const int h4 = H >> 2;
+@@ -5157,6 +5422,149 @@ __device__ __forceinline__ double exact_weight_to_double(const ExactWeightSum& a
+ //   - Strict acceptance test (p_x > 0 && u_acc * q_x < p_x) prevents accepting zero-probability tokens.
+ //   - Residual CDF scan always traverses retained candidates in ascending token-ID order.
+ // Grid: (count), Block: 256, Dynamic SMEM: 0.
++// Stage-1 76-SM vocabulary-partitioned Top-64 extractor (Grid: dim3(count, 8), Block: 256).
++// Bit-identical to full-vocab block_extract_top64 by strict total order (score desc, id asc).
++__global__ void __launch_bounds__(256) k_extract_top64_part8(
++    const float* __restrict__ logits,
++    DraftCand* __restrict__ part_out, // [count, 8, 64]
++    int vocab, int K) {
++    const int row = static_cast<int>(blockIdx.x);
++    const int sp  = static_cast<int>(blockIdx.y);
++    const int tid = static_cast<int>(threadIdx.x);
++    const int lane = tid & 31;
++    const int warp = tid >> 5;
++
++    const int chunk4 = ((vocab + 31) >> 5) << 2; // multiple of 4 floats per split
++    const int v_beg = sp * chunk4;
++    const int v_end = min(vocab, v_beg + chunk4);
++    const float* lr = logits + static_cast<size_t>(row) * static_cast<size_t>(vocab);
++
++    __shared__ DraftCand s_wtop[8][64];
++    s_wtop[warp][lane] = DraftCand{-INFINITY, 0x7fffffff};
++    s_wtop[warp][lane + 32] = DraftCand{-INFINITY, 0x7fffffff};
++    __syncwarp();
++
++    float thresh = -INFINITY;
++    int last_id = 0x7fffffff;
++
++    auto feed_val = [&](float v, int idx) {
++        const bool hit = (idx < v_end) && !isnan(v) && ((v > thresh) || (v == thresh && idx < last_id));
++        uint32_t mask = __ballot_sync(0xffffffffu, hit);
++        while (mask) {
++            const int src = __ffs(mask) - 1;
++            mask &= (mask - 1u);
++            const float cv = __shfl_sync(0xffffffffu, v, src);
++            const int cid = __shfl_sync(0xffffffffu, idx, src);
++            warp_insert_top64(s_wtop[warp], K, cv, cid, thresh, last_id);
++        }
++    };
++
++    if (v_beg < v_end) {
++        const int slice_n = v_end - v_beg;
++        const float* sl = lr + v_beg;
++        const bool aligned4 = ((slice_n & 3) == 0) && ((reinterpret_cast<uintptr_t>(sl) & 15u) == 0);
++        if (aligned4) {
++            const int n4 = slice_n >> 2;
++            const float4* sl4 = reinterpret_cast<const float4*>(sl);
++            for (int base = 0; base < n4; base += 256) {
++                const int i4 = base + tid;
++                const float4 v4 = (i4 < n4)
++                    ? __ldg(sl4 + i4)
++                    : make_float4(-INFINITY, -INFINITY, -INFINITY, -INFINITY);
++                const int id0 = v_beg + (i4 << 2);
++                feed_val(v4.x, id0);
++                feed_val(v4.y, id0 + 1);
++                feed_val(v4.z, id0 + 2);
++                feed_val(v4.w, id0 + 3);
++            }
++        } else {
++            for (int base = 0; base < slice_n; base += 256) {
++                const int i = base + tid;
++                const float v = (i < slice_n) ? __ldg(sl + i) : -INFINITY;
++                feed_val(v, v_beg + i);
++            }
++        }
++    }
++    __syncthreads();
++
++    if (warp == 0) {
++#pragma unroll 1
++        for (int w = 1; w < 8; ++w) {
++#pragma unroll 1
++            for (int j = 0; j < K; ++j) {
++                const DraftCand c = s_wtop[w][j];
++                if (c.score < thresh || (c.score == thresh && c.id >= last_id)) break;
++                warp_insert_top64(s_wtop[0], K, c.score, c.id, thresh, last_id);
++            }
++        }
++        DraftCand* dst = part_out + (static_cast<size_t>(row) * 8u + static_cast<size_t>(sp)) * 64u;
++        dst[lane] = s_wtop[0][lane];
++        dst[lane + 32] = s_wtop[0][lane + 32];
++    }
++}
++
++struct TreeCompactParams {
++    uint8_t* ck[64];
++    uint8_t* cv[64];
++    uint8_t* taps;
++    uint32_t row_bytes_swa;
++    uint32_t row_bytes_glb;
++    uint32_t row_bytes_tap;
++    int32_t  n_layers;
++    int32_t  swa_cap;
++    int32_t  pos0;
++    uint64_t is_swa_mask;
++    int32_t  n_moves;
++    uint8_t  dst_idx[16];
++    uint8_t  src_idx[16];
++};
++
++// Single-kernel 1-wave compaction of all <=64 layers K/V caches + DFlash taps.
++// Moves are strictly ordered (dst_idx[m] < src_idx[m], ascending dst_idx) with __syncthreads()
++// between moves so chained copies (e.g. 1<-3 then 3<-7) are 100% race-free.
++__global__ void __launch_bounds__(256) k_compact_tree_kv_and_taps(TreeCompactParams p) {
++    const int blk = static_cast<int>(blockIdx.x);
++    const int tid = static_cast<int>(threadIdx.x);
++    const bool is_tap = (blk == p.n_layers);
++    if (blk > p.n_layers) return;
++
++    uint8_t* buf_k = is_tap ? p.taps : p.ck[blk];
++    uint8_t* buf_v = is_tap ? nullptr : p.cv[blk];
++    if (!buf_k) return;
++
++    const bool is_swa = (!is_tap) && (((p.is_swa_mask >> blk) & 1ull) != 0ull);
++    const size_t rb = is_tap ? static_cast<size_t>(p.row_bytes_tap)
++                             : static_cast<size_t>(is_swa ? p.row_bytes_swa : p.row_bytes_glb);
++    const size_t n4 = rb >> 2;
++    const size_t cap = static_cast<size_t>(p.swa_cap);
++
++    for (int m = 0; m < p.n_moves; ++m) {
++        const size_t di = static_cast<size_t>(p.dst_idx[m]);
++        const size_t si = static_cast<size_t>(p.src_idx[m]);
++        const size_t dst_slot = is_tap ? di : (is_swa ? ((static_cast<size_t>(p.pos0) + di) % cap) : (static_cast<size_t>(p.pos0) + di));
++        const size_t src_slot = is_tap ? si : (is_swa ? ((static_cast<size_t>(p.pos0) + si) % cap) : (static_cast<size_t>(p.pos0) + si));
++        uint32_t* dk = reinterpret_cast<uint32_t*>(buf_k + dst_slot * rb);
++        const uint32_t* sk = reinterpret_cast<const uint32_t*>(buf_k + src_slot * rb);
++        for (size_t i = static_cast<size_t>(tid); i < n4; i += 256u) {
++            dk[i] = sk[i];
++        }
++        if (buf_v) {
++            uint32_t* dv = reinterpret_cast<uint32_t*>(buf_v + dst_slot * rb);
++            const uint32_t* sv = reinterpret_cast<const uint32_t*>(buf_v + src_slot * rb);
++            for (size_t i = static_cast<size_t>(tid); i < n4; i += 256u) {
++                dv[i] = sv[i];
++            }
++        }
++        if (tid == 0) {
++            for (size_t b = n4 << 2; b < rb; ++b) {
++                buf_k[dst_slot * rb + b] = buf_k[src_slot * rb + b];
++                if (buf_v) buf_v[dst_slot * rb + b] = buf_v[src_slot * rb + b];
++            }
++        }
++        __syncthreads();
++    }
++}
++
+ __global__ void k_verify_leviathan(
+     const float* __restrict__ logits,       // [count, vocab]
+     const int32_t* __restrict__ draft_ids,  // [count]
+@@ -5165,7 +5573,8 @@ __global__ void k_verify_leviathan(
+     int32_t* __restrict__ out_ids,          // [count]
+     int32_t* __restrict__ out_accept,       // [count]
+     int vocab, float inv_temp, int top_k, float top_p, float min_p,
+-    uint64_t seed, uint32_t step_idx) {
++    uint64_t seed, uint32_t step_idx,
++    const DraftCand* __restrict__ pre_part8 = nullptr) {
+     const int row = blockIdx.x, tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+     const float* lr = logits + static_cast<size_t>(row) * vocab;
+     __shared__ float s_buf[8];
+@@ -5199,7 +5608,28 @@ __global__ void k_verify_leviathan(
+     };
+ 
+     if (top_k > 0 && top_k <= 64 && top_k < vocab) {
+-        block_extract_top64(lr, vocab, top_k, s_wtop);
++        if (pre_part8 != nullptr) {
++            const DraftCand* ps = pre_part8 + (static_cast<size_t>(row) * 8u + static_cast<size_t>(warp)) * 64u;
++            s_wtop[warp][lane] = ps[lane];
++            s_wtop[warp][lane + 32] = ps[lane + 32];
++            __syncthreads();
++            if (warp == 0) {
++                float thresh = s_wtop[0][top_k - 1].score;
++                int last_id = s_wtop[0][top_k - 1].id;
++#pragma unroll 1
++                for (int w = 1; w < 8; ++w) {
++#pragma unroll 1
++                    for (int j = 0; j < top_k; ++j) {
++                        const DraftCand c = s_wtop[w][j];
++                        if (c.score < thresh || (c.score == thresh && c.id >= last_id)) break;
++                        warp_insert_top64(s_wtop[0], top_k, c.score, c.id, thresh, last_id);
++                    }
++                }
++            }
++            __syncthreads();
++        } else {
++            block_extract_top64(lr, vocab, top_k, s_wtop);
++        }
+         if (tid == 0) {
+             const float row_max = s_wtop[0][0].score;
+             if (isnan(row_max) || row_max <= -INFINITY) {
+@@ -6994,13 +7424,16 @@ __global__ void __launch_bounds__(64) k_qk_norm_rope_kv_stacked(
+     const int kv_h = (q != nullptr) ? (h - n_head) : h;
+ 
+     int abs_pos = 0;
++    int rope_pos = 0;
+     int slot_id = 0;
+     if constexpr (PAGED) {
+         slot_id = d_slot_ids[row];
+         abs_pos = d_slot_pos[row];
++        rope_pos = abs_pos;
+         if (slot_id < 0 || abs_pos < 0) return;
+     } else {
+         abs_pos = (*d_pos) + row;
++        rope_pos = (d_slot_pos != nullptr) ? ((*d_pos) + d_slot_pos[row]) : abs_pos;
+     }
+ 
+     const int half_d = head_dim >> 1;
+@@ -7038,7 +7471,7 @@ __global__ void __launch_bounds__(64) k_qk_norm_rope_kv_stacked(
+     if (is_local) {
+         const float freq = rope_inv_freq(tid, head_dim, rope_base);
+         float sn, cs;
+-        rope_sincos(abs_pos, freq, sn, cs);
++        rope_sincos(rope_pos, freq, sn, cs);
+         const float rx0 = x0 * cs - x1 * sn;
+         const float rx1 = x0 * sn + x1 * cs;
+         x0 = rx0;
+@@ -7239,38 +7672,39 @@ inline void launch_qk_norm_rope_kv_stacked(
+     void* cache_k, void* cache_v,
+     const int* d_pos, int T, int n_head, int n_kv, int head_dim,
+     float eps, float rope_base, bool is_local, int ring_cap,
+-    cudaStream_t stream, bool interleaved_rope = true) {
++    cudaStream_t stream, bool interleaved_rope = true,
++    const int* d_rope_off = nullptr) {
+     const dim3 grid(static_cast<unsigned>((q ? n_head : 0) + n_kv), static_cast<unsigned>(T));
+     const unsigned blk = static_cast<unsigned>(head_dim >> 1);
+     switch (fmt) {
+         case KvCacheFmt::Fp16:
+             k_qk_norm_rope_kv_stacked<KvCacheFmt::Fp16, false><<<grid, blk, 0, stream>>>(
+-                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, nullptr, nullptr, 0, 64,
++                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, d_rope_off, nullptr, 0, 64,
+                 n_head, n_kv, head_dim, eps, rope_base, is_local, ring_cap, interleaved_rope);
+             break;
+         case KvCacheFmt::Q8_0:
+             k_qk_norm_rope_kv_stacked<KvCacheFmt::Q8_0, false><<<grid, blk, 0, stream>>>(
+-                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, nullptr, nullptr, 0, 64,
++                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, d_rope_off, nullptr, 0, 64,
+                 n_head, n_kv, head_dim, eps, rope_base, is_local, ring_cap, interleaved_rope);
+             break;
+         case KvCacheFmt::Q5_0:
+             k_qk_norm_rope_kv_stacked<KvCacheFmt::Q5_0, false><<<grid, blk, 0, stream>>>(
+-                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, nullptr, nullptr, 0, 64,
++                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, d_rope_off, nullptr, 0, 64,
+                 n_head, n_kv, head_dim, eps, rope_base, is_local, ring_cap, interleaved_rope);
+             break;
+         case KvCacheFmt::Q4_0:
+             k_qk_norm_rope_kv_stacked<KvCacheFmt::Q4_0, false><<<grid, blk, 0, stream>>>(
+-                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, nullptr, nullptr, 0, 64,
++                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, d_rope_off, nullptr, 0, 64,
+                 n_head, n_kv, head_dim, eps, rope_base, is_local, ring_cap, interleaved_rope);
+             break;
+         case KvCacheFmt::Q4_1:
+             k_qk_norm_rope_kv_stacked<KvCacheFmt::Q4_1, false><<<grid, blk, 0, stream>>>(
+-                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, nullptr, nullptr, 0, 64,
++                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, d_rope_off, nullptr, 0, 64,
+                 n_head, n_kv, head_dim, eps, rope_base, is_local, ring_cap, interleaved_rope);
+             break;
+         case KvCacheFmt::NvFp4:
+             k_qk_norm_rope_kv_stacked<KvCacheFmt::NvFp4, false><<<grid, blk, 0, stream>>>(
+-                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, nullptr, nullptr, 0, 64,
++                q, kv_stacked, q_norm, k_norm, cache_k, cache_v, d_pos, nullptr, d_rope_off, nullptr, 0, 64,
+                 n_head, n_kv, head_dim, eps, rope_base, is_local, ring_cap, interleaved_rope);
+             break;
+     }
+diff --git a/engine/src/glimmer/glimmer_tc16_wide.cuh b/engine/src/glimmer/glimmer_tc16_wide.cuh
+index 777f69419..27ba11068 100644
+--- a/engine/src/glimmer/glimmer_tc16_wide.cuh
++++ b/engine/src/glimmer/glimmer_tc16_wide.cuh
+@@ -4271,7 +4271,7 @@ inline bool launch_tc16_q4k_splitk(const void* weights, const void* x_q8_1, floa
+ inline bool launch_tc16_wide_splitk(int qtype, const void* weights, const void* x_q8_1, float* y,
+                                     float* scratch, size_t scratch_floats,
+                                     int K, int N, int T, int sm_count, cudaStream_t s) {
+-    if (!tc16_device_supported() || !scratch || sm_count < 128) return false;
++    if (!tc16_device_supported() || !scratch || sm_count < 64) return false;
+     if (K < 4096 || (K & 511) != 0 || N <= 0 || N > 6656 || (N & 3) != 0 || T <= 0 || T > 16) return false;
+     if ((reinterpret_cast<uintptr_t>(weights) & 3u) != 0) return false;
+     const bool a16 = ((reinterpret_cast<uintptr_t>(weights) & 15u) == 0);
+@@ -4309,13 +4309,19 @@ inline bool launch_tc16_wide_splitk(int qtype, const void* weights, const void*
+         if (T <= 8) pdl::launch(wide::k_tc16_iq3_wide<18, 1, 1, true>, dim3(gx, 1, usk), dim3(256), 0, s, w, x, scratch, K, N, T, sk);
+         else        pdl::launch(wide::k_tc16_iq3_wide<18, 1, 2, true>, dim3(gx, 1, usk), dim3(256), 0, s, w, x, scratch, K, N, T, sk);
+         break;
+-    case 19: LAUNCH_SK16(wide::k_tc16_iq1s_wide); break;
++    case 19:
++        if (tc16_current_sm_version() == 89) return false;
++        LAUNCH_SK16(wide::k_tc16_iq1s_wide);
++        break;
+     case 21:
+         if (tc16_current_sm_version() == 89) return false;
+         if (T <= 8) pdl::launch(wide::k_tc16_iq3_wide<21, 1, 1, true>, dim3(gx, 1, usk), dim3(256), 0, s, w, x, scratch, K, N, T, sk);
+         else        pdl::launch(wide::k_tc16_iq3_wide<21, 1, 2, true>, dim3(gx, 1, usk), dim3(256), 0, s, w, x, scratch, K, N, T, sk);
+         break;
+-    case 22: LAUNCH_SK16(wide::k_tc16_iq2s_wide); break;
++    case 22:
++        if (tc16_current_sm_version() == 89) return false;
++        LAUNCH_SK16(wide::k_tc16_iq2s_wide);
++        break;
+     case 23:
+         if (!a16) return false;
+         LAUNCH_SK16(wide::k_tc16_iq4xs_wide);
+diff --git a/engine/src/glimmer/glimmer_tiled_sm86.cuh b/engine/src/glimmer/glimmer_tiled_sm86.cuh
+index e2e042b0d..b89cefdd5 100644
+--- a/engine/src/glimmer/glimmer_tiled_sm86.cuh
++++ b/engine/src/glimmer/glimmer_tiled_sm86.cuh
+@@ -25,6 +25,7 @@
+ 
+ #include <cuda_bf16.h>
+ #include <cuda_fp16.h>
++#include <cuda_fp8.h>
+ #include <cuda_runtime.h>
+ 
+ #include <algorithm>
+@@ -1048,15 +1049,23 @@ __global__ void __launch_bounds__(NW_K * 32) k_q6k_tiled_gemv_t1(
+ // 8. Coalesced Prefill Dequantizers (FP16 / BF16 / INT8 row-scale) on Tiled Weights
+ // ============================================================================
+ template <typename DstT>
+-__device__ __forceinline__ DstT cvt_f32_dst(float v) {
+-    if constexpr (std::is_same_v<DstT, __half>) return __float2half(v);
++__device__ __forceinline__ DstT cvt_f32_dst(float v, float fp8_scale = 1.0f) {
++    if constexpr (std::is_same_v<DstT, uint8_t>) return static_cast<uint8_t>(__nv_fp8_e4m3(v * fp8_scale).__x);
++    else if constexpr (std::is_same_v<DstT, __half>) return __float2half(v);
+     else return __float2bfloat16(v);
+ }
+ 
+-// Helper: pack 4 floats into 2x half2 / bfloat162 stored as uint2 (8B) into SMEM
++// Helper: pack 4 floats into 2x half2 / bfloat162 (8B) or uchar4 FP8 E4M3 (4B) into SMEM
+ template <typename DstT>
+-__device__ __forceinline__ void store_f32x4_smem(DstT* dst, float v0, float v1, float v2, float v3) {
+-    if constexpr (std::is_same_v<DstT, __half>) {
++__device__ __forceinline__ void store_f32x4_smem(DstT* dst, float v0, float v1, float v2, float v3, float fp8_scale = 1.0f) {
++    if constexpr (std::is_same_v<DstT, uint8_t>) {
++        uchar4 o;
++        o.x = static_cast<uint8_t>(__nv_fp8_e4m3(v0 * fp8_scale).__x);
++        o.y = static_cast<uint8_t>(__nv_fp8_e4m3(v1 * fp8_scale).__x);
++        o.z = static_cast<uint8_t>(__nv_fp8_e4m3(v2 * fp8_scale).__x);
++        o.w = static_cast<uint8_t>(__nv_fp8_e4m3(v3 * fp8_scale).__x);
++        *reinterpret_cast<uchar4*>(dst) = o;
++    } else if constexpr (std::is_same_v<DstT, __half>) {
+         const half2 h0 = __floats2half2_rn(v0, v1);
+         const half2 h1 = __floats2half2_rn(v2, v3);
+         uint2 u;
+@@ -1078,7 +1087,7 @@ __device__ __forceinline__ void store_f32x4_smem(DstT* dst, float v0, float v1,
+ template <typename DstT>
+ __global__ void __launch_bounds__(128) k_dequant_q4k_tiled(
+     const Q4KTiledChunk* __restrict__ src, DstT* __restrict__ dst,
+-    int row0, int tile_n, int K) {
++    int row0, int tile_n, int K, float fp8_scale = 1.0f) {
+     const int chunks = K >> 8;
+     const int total_tiles = (tile_n + 15) >> 4;
+     const int w_id = static_cast<int>(threadIdx.x) >> 5;
+@@ -1122,35 +1131,49 @@ __global__ void __launch_bounds__(128) k_dequant_q4k_tiled(
+                 fmaf(dlo, static_cast<float>((qx >>  0) & 15u), -mlo),
+                 fmaf(dlo, static_cast<float>((qx >>  8) & 15u), -mlo),
+                 fmaf(dlo, static_cast<float>((qx >> 16) & 15u), -mlo),
+-                fmaf(dlo, static_cast<float>((qx >> 24) & 15u), -mlo));
++                fmaf(dlo, static_cast<float>((qx >> 24) & 15u), -mlo), fp8_scale);
+             store_f32x4_smem(sr + c + 16,
+                 fmaf(dlo, static_cast<float>((qy >>  0) & 15u), -mlo),
+                 fmaf(dlo, static_cast<float>((qy >>  8) & 15u), -mlo),
+                 fmaf(dlo, static_cast<float>((qy >> 16) & 15u), -mlo),
+-                fmaf(dlo, static_cast<float>((qy >> 24) & 15u), -mlo));
++                fmaf(dlo, static_cast<float>((qy >> 24) & 15u), -mlo), fp8_scale);
+             store_f32x4_smem(sr + c + 32,
+                 fmaf(dhi, static_cast<float>((qx >>  4) & 15u), -mhi),
+                 fmaf(dhi, static_cast<float>((qx >> 12) & 15u), -mhi),
+                 fmaf(dhi, static_cast<float>((qx >> 20) & 15u), -mhi),
+-                fmaf(dhi, static_cast<float>((qx >> 28) & 15u), -mhi));
++                fmaf(dhi, static_cast<float>((qx >> 28) & 15u), -mhi), fp8_scale);
+             store_f32x4_smem(sr + c + 48,
+                 fmaf(dhi, static_cast<float>((qy >>  4) & 15u), -mhi),
+                 fmaf(dhi, static_cast<float>((qy >> 12) & 15u), -mhi),
+                 fmaf(dhi, static_cast<float>((qy >> 20) & 15u), -mhi),
+-                fmaf(dhi, static_cast<float>((qy >> 28) & 15u), -mhi));
++                fmaf(dhi, static_cast<float>((qy >> 28) & 15u), -mhi), fp8_scale);
+         };
+         emit_row(g,     q.x, q.y, ds0_lo, ms0_lo, ds0_hi, ms0_hi);
+         emit_row(g + 8, q.z, q.w, ds1_lo, ms1_lo, ds1_hi, ms1_hi);
+         __syncwarp();
+ 
+         const size_t col_off = static_cast<size_t>(chunk) * 256u + static_cast<size_t>(j) * 64u;
++        if constexpr (sizeof(DstT) == 1) {
++            const int u4_c8 = lane & 3;
++            const int r_l8  = lane >> 2;
+ #pragma unroll
+-        for (int rr = 0; rr < 16; rr += 4) {
+-            const int r = rr + r_lane;
+-            const int gr = t_rel * 16 + r;
+-            if (gr < tile_n) {
+-                reinterpret_cast<uint4*>(dst + static_cast<size_t>(gr) * K + col_off)[u4_col] =
+-                    reinterpret_cast<const uint4*>(s_out[w_id][r])[u4_col];
++            for (int rr = 0; rr < 16; rr += 8) {
++                const int r = rr + r_l8;
++                const int gr = t_rel * 16 + r;
++                if (gr < tile_n) {
++                    reinterpret_cast<uint4*>(dst + static_cast<size_t>(gr) * K + col_off)[u4_c8] =
++                        reinterpret_cast<const uint4*>(s_out[w_id][r])[u4_c8];
++                }
++            }
++        } else {
++#pragma unroll
++            for (int rr = 0; rr < 16; rr += 4) {
++                const int r = rr + r_lane;
++                const int gr = t_rel * 16 + r;
++                if (gr < tile_n) {
++                    reinterpret_cast<uint4*>(dst + static_cast<size_t>(gr) * K + col_off)[u4_col] =
++                        reinterpret_cast<const uint4*>(s_out[w_id][r])[u4_col];
++                }
+             }
+         }
+         __syncwarp();
+@@ -2295,7 +2318,7 @@ __global__ void __launch_bounds__(NW_K * 32) k_gen_tiled_gemv_t1(
+ template <int KIND, int MODE, typename ChunkT, typename DstT>
+ __global__ void __launch_bounds__(128) k_dequant_gen_tiled(
+     const ChunkT* __restrict__ src, DstT* __restrict__ dst,
+-    int row0, int tile_n, int K) {
++    int row0, int tile_n, int K, float fp8_scale = 1.0f) {
+     const int chunks = K >> 8;
+     const int total_tiles = (tile_n + 15) >> 4;
+     const int w_id = static_cast<int>(threadIdx.x) >> 5;
+@@ -2317,19 +2340,34 @@ __global__ void __launch_bounds__(128) k_dequant_gen_tiled(
+             fmaf(scale, static_cast<float>(static_cast<int8_t>((packed_i8 >>  0) & 0xFFu)), bias),
+             fmaf(scale, static_cast<float>(static_cast<int8_t>((packed_i8 >>  8) & 0xFFu)), bias),
+             fmaf(scale, static_cast<float>(static_cast<int8_t>((packed_i8 >> 16) & 0xFFu)), bias),
+-            fmaf(scale, static_cast<float>(static_cast<int8_t>((packed_i8 >> 24) & 0xFFu)), bias));
++            fmaf(scale, static_cast<float>(static_cast<int8_t>((packed_i8 >> 24) & 0xFFu)), bias),
++            fp8_scale);
+     };
+ 
+     auto flush_64 = [&](int col_base) {
+         __syncwarp();
+         const size_t col_off = static_cast<size_t>(chunk) * 256u + static_cast<size_t>(col_base);
++        if constexpr (sizeof(DstT) == 1) {
++            const int u4_c8 = lane & 3;
++            const int r_l8  = lane >> 2;
++#pragma unroll
++            for (int rr = 0; rr < 16; rr += 8) {
++                const int r = rr + r_l8;
++                const int gr = t_rel * 16 + r;
++                if (gr < tile_n) {
++                    reinterpret_cast<uint4*>(dst + static_cast<size_t>(gr) * K + col_off)[u4_c8] =
++                        reinterpret_cast<const uint4*>(s_out[w_id][r])[u4_c8];
++                }
++            }
++        } else {
+ #pragma unroll
+-        for (int rr = 0; rr < 16; rr += 4) {
+-            const int r = rr + r_lane;
+-            const int gr = t_rel * 16 + r;
+-            if (gr < tile_n) {
+-                reinterpret_cast<uint4*>(dst + static_cast<size_t>(gr) * K + col_off)[u4_col] =
+-                    reinterpret_cast<const uint4*>(s_out[w_id][r])[u4_col];
++            for (int rr = 0; rr < 16; rr += 4) {
++                const int r = rr + r_lane;
++                const int gr = t_rel * 16 + r;
++                if (gr < tile_n) {
++                    reinterpret_cast<uint4*>(dst + static_cast<size_t>(gr) * K + col_off)[u4_col] =
++                        reinterpret_cast<const uint4*>(s_out[w_id][r])[u4_col];
++                }
+             }
+         }
+         __syncwarp();
+@@ -3218,6 +3256,38 @@ inline bool launch_dequant_r4_tiled_bf16(
+     return launch_dequant_r4_tiled_any<__nv_bfloat16>(mode, W, dst, row0, tile_n, K, s);
+ }
+ 
++inline bool launch_dequant_tiled_fp8_e4m3(
++    int kind, const void* W, uint8_t* dst, int row0, int tile_n, int K, float fp8_scale, cudaStream_t s) {
++    if (!W || !dst || tile_n <= 0 || K <= 0 || (K & 255) != 0 || (row0 & 15) != 0) return false;
++    const int total_warps = ((tile_n + 15) >> 4) * (K >> 8);
++    const unsigned blocks = static_cast<unsigned>((total_warps + 3) >> 2);
++    const float sc = (fp8_scale > 0.0f) ? fp8_scale : 32.0f;
++    switch (kind) {
++    case kQ4K:   detail::k_dequant_q4k_tiled<uint8_t><<<blocks, 128, 0, s>>>(static_cast<const Q4KTiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case kQ3K:   detail::k_dequant_gen_tiled<kQ3K,   0, Q3KTiledChunk,   uint8_t><<<blocks, 128, 0, s>>>(static_cast<const Q3KTiledChunk*>(W),   dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case kQ2K:   detail::k_dequant_gen_tiled<kQ2K,   0, Q2KTiledChunk,   uint8_t><<<blocks, 128, 0, s>>>(static_cast<const Q2KTiledChunk*>(W),   dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case kIQ4XS: detail::k_dequant_gen_tiled<kIQ4XS, 0, IQ4XSTiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const IQ4XSTiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    default: return false;
++    }
++}
++
++inline bool launch_dequant_r4_tiled_fp8_e4m3(
++    int mode, const void* W, uint8_t* dst, int row0, int tile_n, int K, float fp8_scale, cudaStream_t s) {
++    if (!W || !dst || tile_n <= 0 || K <= 0 || (K & 255) != 0 || (row0 & 15) != 0) return false;
++    const int total_warps = ((tile_n + 15) >> 4) * (K >> 8);
++    const unsigned blocks = static_cast<unsigned>((total_warps + 3) >> 2);
++    const float sc = (fp8_scale > 0.0f) ? fp8_scale : 32.0f;
++    switch (mode) {
++    case r4::R4_IQ3S_32:   detail::k_dequant_gen_tiled<kR4, r4::R4_IQ3S_32,   R4TiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const R4TiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case r4::R4_IQ3XXS_32: detail::k_dequant_gen_tiled<kR4, r4::R4_IQ3XXS_32, R4TiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const R4TiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case r4::R4_IQ2_32:    detail::k_dequant_gen_tiled<kR4, r4::R4_IQ2_32,    R4TiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const R4TiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case r4::R4_IQ1_32:    detail::k_dequant_gen_tiled<kR4, r4::R4_IQ1_32,    R4TiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const R4TiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case r4::R4_IQ2_16:    detail::k_dequant_gen_tiled<kR4, r4::R4_IQ2_16,    R4TiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const R4TiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    case r4::R4_IQ1_16:    detail::k_dequant_gen_tiled<kR4, r4::R4_IQ1_16,    R4TiledChunk, uint8_t><<<blocks, 128, 0, s>>>(static_cast<const R4TiledChunk*>(W), dst, row0, tile_n, K, sc); return cudaGetLastError() == cudaSuccess;
++    default: return false;
++    }
++}
++
+ inline bool launch_dequant_q4k_tiled_i8_rowscale(
+     const void* W, int8_t* dst_i8, float* w_scale, int row0, int tile_n, int K, cudaStream_t s) {
+     if (!W || !dst_i8 || !w_scale || tile_n <= 0 || K <= 0 || (K & 255) != 0 || (row0 & 15) != 0) return false;
