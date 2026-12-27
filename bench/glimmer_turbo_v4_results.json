@@ -1,0 +1,1531 @@
+{
+  "version": "v4",
+  "baseline_commit": "345e9cd",
+  "winning_env": {
+    "GLIMMER_IQ_RESERVE_MIB": "256",
+    "GLIMMER_IQ_RAM_BACKUP": "1",
+    "GLIMMER_TC16_BM": "32",
+    "GLIMMER_FAST_VERIFY": "1",
+    "GLIMMER_WIDE_SK76": "1",
+    "GLIMMER_ADA_TILED": "31",
+    "GLIMMER_FUSE_NORM_AMAX": "1",
+    "GLIMMER_LT_AUTOTUNE": "0",
+    "GLIMMER_FATC_GLOBAL_PF": "4096",
+    "GLIMMER_TREE_SPEC": "1",
+    "GLIMMER_TREE_WIDTH": "16",
+    "GLIMMER_TREE_TAU": "0.8",
+    "GLIMMER_TREE_MAX_BR": "4",
+    "GLIMMER_LEVIATHAN_SUFFIX": "0"
+  },
+  "pillar1_ablation": {
+    "v3_shadow_384": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 11.509,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "0",
+            "GLIMMER_IQ_RESERVE_MIB": "384",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0598,
+            "pp_tok_s": 602.0,
+            "decode_s": 2.109,
+            "tok_s": 120.91,
+            "rounds": 73,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 24.39,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.88,
+            "tok_per_round": 3.507
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0598 decode_s=2.1090 tok_s=120.91 wall_s=2.1688",
+            "[glimmer] sm86_r4_tiled: 19/61 IQ* (0 in-place +0.00 GiB, 0 ram-inplace +0.75 GiB [host 0.00 GiB], 19 shadow 0.75 GiB evictable)",
+            "[glimmer] iq_repack: 19/61 IQ* matrices -> R4 TC tiles (0.75 GiB headroom shadow, 6.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=55.25ms pp_taps=0.73ms pp_total=59.84ms",
+            "[PROFILE] rounds=73 avg_draft=4.08ms avg_target=24.39ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.036,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "0",
+            "GLIMMER_IQ_RESERVE_MIB": "384",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0593,
+            "pp_tok_s": 607.1,
+            "decode_s": 2.6563,
+            "tok_s": 96.0,
+            "rounds": 92,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 24.37,
+            "avg_taps_ms": 0.42,
+            "round_ms": 28.87,
+            "tok_per_round": 2.783
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0593 decode_s=2.6563 tok_s=96.00 wall_s=2.7155",
+            "[glimmer] sm86_r4_tiled: 19/61 IQ* (0 in-place +0.00 GiB, 0 ram-inplace +0.75 GiB [host 0.00 GiB], 19 shadow 0.75 GiB evictable)",
+            "[glimmer] iq_repack: 19/61 IQ* matrices -> R4 TC tiles (0.75 GiB headroom shadow, 6.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=54.80ms pp_taps=0.73ms pp_total=59.26ms",
+            "[PROFILE] rounds=92 avg_draft=4.08ms avg_target=24.37ms avg_taps=0.42ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.323,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "0",
+            "GLIMMER_IQ_RESERVE_MIB": "384",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0597,
+            "pp_tok_s": 603.0,
+            "decode_s": 3.9582,
+            "tok_s": 64.42,
+            "rounds": 137,
+            "avg_draft_ms": 4.09,
+            "avg_target_ms": 24.4,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.9,
+            "tok_per_round": 1.869
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0597 decode_s=3.9582 tok_s=64.42 wall_s=4.0179",
+            "[glimmer] sm86_r4_tiled: 19/61 IQ* (0 in-place +0.00 GiB, 0 ram-inplace +0.75 GiB [host 0.00 GiB], 19 shadow 0.75 GiB evictable)",
+            "[glimmer] iq_repack: 19/61 IQ* matrices -> R4 TC tiles (0.75 GiB headroom shadow, 6.5 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=55.03ms pp_taps=0.73ms pp_total=59.65ms",
+            "[PROFILE] rounds=137 avg_draft=4.09ms avg_target=24.40ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 96.0,
+      "median_round_ms": 28.88
+    },
+    "ram_384": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.045,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "384",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0573,
+            "pp_tok_s": 628.3,
+            "decode_s": 2.1823,
+            "tok_s": 116.85,
+            "rounds": 77,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.85,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.34,
+            "tok_per_round": 3.325
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0573 decode_s=2.1823 tok_s=116.85 wall_s=2.2396",
+            "[glimmer] sm86_r4_tiled: 39/61 IQ* (0 in-place +0.00 GiB, 39 ram-inplace +0.75 GiB [host 0.82 GiB], 0 shadow 0.75 GiB evictable)",
+            "[glimmer] iq_repack: 39/61 IQ* matrices -> R4 TC tiles (0.75 GiB headroom shadow, 412.9 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.71ms pp_taps=0.73ms pp_total=57.30ms",
+            "[PROFILE] rounds=77 avg_draft=4.08ms avg_target=23.85ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.087,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "384",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0577,
+            "pp_tok_s": 623.9,
+            "decode_s": 3.2341,
+            "tok_s": 78.85,
+            "rounds": 114,
+            "avg_draft_ms": 4.05,
+            "avg_target_ms": 23.66,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.12,
+            "tok_per_round": 2.246
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0577 decode_s=3.2341 tok_s=78.85 wall_s=3.2918",
+            "[glimmer] sm86_r4_tiled: 39/61 IQ* (0 in-place +0.00 GiB, 39 ram-inplace +0.75 GiB [host 0.82 GiB], 0 shadow 0.75 GiB evictable)",
+            "[glimmer] iq_repack: 39/61 IQ* matrices -> R4 TC tiles (0.75 GiB headroom shadow, 411.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=53.10ms pp_taps=0.73ms pp_total=57.71ms",
+            "[PROFILE] rounds=114 avg_draft=4.05ms avg_target=23.66ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.265,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "384",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0576,
+            "pp_tok_s": 625.0,
+            "decode_s": 3.4316,
+            "tok_s": 74.31,
+            "rounds": 121,
+            "avg_draft_ms": 4.05,
+            "avg_target_ms": 23.67,
+            "avg_taps_ms": 0.4,
+            "round_ms": 28.12,
+            "tok_per_round": 2.116
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0576 decode_s=3.4316 tok_s=74.31 wall_s=3.4892",
+            "[glimmer] sm86_r4_tiled: 39/61 IQ* (0 in-place +0.00 GiB, 39 ram-inplace +0.75 GiB [host 0.82 GiB], 0 shadow 0.75 GiB evictable)",
+            "[glimmer] iq_repack: 39/61 IQ* matrices -> R4 TC tiles (0.75 GiB headroom shadow, 413.9 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.93ms pp_taps=0.73ms pp_total=57.58ms",
+            "[PROFILE] rounds=121 avg_draft=4.05ms avg_target=23.67ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 78.85,
+      "median_round_ms": 28.12
+    },
+    "ram_256": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.547,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0555,
+            "pp_tok_s": 648.6,
+            "decode_s": 2.5606,
+            "tok_s": 99.59,
+            "rounds": 91,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.65,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.14,
+            "tok_per_round": 2.813
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0555 decode_s=2.5606 tok_s=99.59 wall_s=2.6162",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.75ms pp_taps=0.73ms pp_total=55.53ms",
+            "[PROFILE] rounds=91 avg_draft=4.08ms avg_target=23.65ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.611,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0556,
+            "pp_tok_s": 647.5,
+            "decode_s": 2.6176,
+            "tok_s": 97.42,
+            "rounds": 93,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.66,
+            "avg_taps_ms": 0.4,
+            "round_ms": 28.14,
+            "tok_per_round": 2.753
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0556 decode_s=2.6176 tok_s=97.42 wall_s=2.6732",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 526.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.74ms pp_taps=0.73ms pp_total=55.57ms",
+            "[PROFILE] rounds=93 avg_draft=4.08ms avg_target=23.66ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.636,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 3.6331,
+            "tok_s": 70.19,
+            "rounds": 129,
+            "avg_draft_ms": 4.05,
+            "avg_target_ms": 23.49,
+            "avg_taps_ms": 0.4,
+            "round_ms": 27.94,
+            "tok_per_round": 1.984
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=3.6331 tok_s=70.19 wall_s=3.6889",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.5 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.00ms pp_taps=0.73ms pp_total=55.83ms",
+            "[PROFILE] rounds=129 avg_draft=4.05ms avg_target=23.49ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 97.42,
+      "median_round_ms": 28.14
+    },
+    "ram_192": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.567,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "192",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.056,
+            "pp_tok_s": 642.9,
+            "decode_s": 2.5623,
+            "tok_s": 99.52,
+            "rounds": 91,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.67,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.16,
+            "tok_per_round": 2.813
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0560 decode_s=2.5623 tok_s=99.52 wall_s=2.6183",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 522.1 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.16ms pp_taps=0.73ms pp_total=56.00ms",
+            "[PROFILE] rounds=91 avg_draft=4.08ms avg_target=23.67ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.585,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "192",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 2.6185,
+            "tok_s": 97.38,
+            "rounds": 93,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.67,
+            "avg_taps_ms": 0.4,
+            "round_ms": 28.15,
+            "tok_per_round": 2.753
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=2.6185 tok_s=97.38 wall_s=2.6743",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 522.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.03ms pp_taps=0.73ms pp_total=55.79ms",
+            "[PROFILE] rounds=93 avg_draft=4.08ms avg_target=23.67ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.637,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "192",
+            "GLIMMER_TREE_WIDTH": "16"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0555,
+            "pp_tok_s": 648.6,
+            "decode_s": 3.6344,
+            "tok_s": 70.16,
+            "rounds": 129,
+            "avg_draft_ms": 4.05,
+            "avg_target_ms": 23.5,
+            "avg_taps_ms": 0.4,
+            "round_ms": 27.95,
+            "tok_per_round": 1.984
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0555 decode_s=3.6344 tok_s=70.16 wall_s=3.6899",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.71ms pp_taps=0.73ms pp_total=55.49ms",
+            "[PROFILE] rounds=129 avg_draft=4.05ms avg_target=23.50ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 97.38,
+      "median_round_ms": 28.15
+    }
+  },
+  "pillar2_ablation": {
+    "short_ja_t16_t08_b4": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.652,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0554,
+            "pp_tok_s": 649.8,
+            "decode_s": 2.5597,
+            "tok_s": 99.62,
+            "rounds": 91,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.64,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.13,
+            "tok_per_round": 2.813
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0554 decode_s=2.5597 tok_s=99.62 wall_s=2.6151",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.57ms pp_taps=0.73ms pp_total=55.43ms",
+            "[PROFILE] rounds=91 avg_draft=4.08ms avg_target=23.64ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.643,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0555,
+            "pp_tok_s": 648.6,
+            "decode_s": 2.618,
+            "tok_s": 97.4,
+            "rounds": 93,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.66,
+            "avg_taps_ms": 0.4,
+            "round_ms": 28.14,
+            "tok_per_round": 2.753
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0555 decode_s=2.6180 tok_s=97.40 wall_s=2.6735",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 521.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.67ms pp_taps=0.73ms pp_total=55.48ms",
+            "[PROFILE] rounds=93 avg_draft=4.08ms avg_target=23.66ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.65,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0557,
+            "pp_tok_s": 646.3,
+            "decode_s": 3.6345,
+            "tok_s": 70.16,
+            "rounds": 129,
+            "avg_draft_ms": 4.05,
+            "avg_target_ms": 23.5,
+            "avg_taps_ms": 0.4,
+            "round_ms": 27.95,
+            "tok_per_round": 1.984
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0557 decode_s=3.6345 tok_s=70.16 wall_s=3.6902",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.1 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.82ms pp_taps=0.73ms pp_total=55.68ms",
+            "[PROFILE] rounds=129 avg_draft=4.05ms avg_target=23.50ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 97.4,
+      "median_tpr": 2.753,
+      "median_round_ms": 28.13
+    },
+    "short_ja_t32_t08_b4": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.913,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 2.8558,
+            "tok_s": 89.29,
+            "rounds": 65,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.37,
+            "avg_taps_ms": 0.44,
+            "round_ms": 43.94,
+            "tok_per_round": 3.938
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=2.8558 tok_s=89.29 wall_s=2.9116",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.02ms pp_taps=0.73ms pp_total=55.82ms",
+            "[PROFILE] rounds=65 avg_draft=4.13ms avg_target=39.37ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.439,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0555,
+            "pp_tok_s": 648.6,
+            "decode_s": 2.4594,
+            "tok_s": 103.69,
+            "rounds": 56,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.36,
+            "avg_taps_ms": 0.43,
+            "round_ms": 43.92,
+            "tok_per_round": 4.571
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0555 decode_s=2.4594 tok_s=103.69 wall_s=2.5149",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 518.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.68ms pp_taps=0.73ms pp_total=55.54ms",
+            "[PROFILE] rounds=56 avg_draft=4.13ms avg_target=39.36ms avg_taps=0.43ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 15.693,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0555,
+            "pp_tok_s": 648.6,
+            "decode_s": 5.675,
+            "tok_s": 44.93,
+            "rounds": 129,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.43,
+            "avg_taps_ms": 0.44,
+            "round_ms": 44.0,
+            "tok_per_round": 1.984
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0555 decode_s=5.6750 tok_s=44.93 wall_s=5.7304",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 522.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.74ms pp_taps=0.73ms pp_total=55.46ms",
+            "[PROFILE] rounds=129 avg_draft=4.13ms avg_target=39.43ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 89.29,
+      "median_tpr": 3.938,
+      "median_round_ms": 43.94
+    },
+    "short_ja_t32_t08_b6": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.909,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "6"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0556,
+            "pp_tok_s": 647.5,
+            "decode_s": 2.8573,
+            "tok_s": 89.25,
+            "rounds": 65,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.39,
+            "avg_taps_ms": 0.44,
+            "round_ms": 43.96,
+            "tok_per_round": 3.938
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0556 decode_s=2.8573 tok_s=89.25 wall_s=2.9129",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.9 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.89ms pp_taps=0.73ms pp_total=55.62ms",
+            "[PROFILE] rounds=65 avg_draft=4.13ms avg_target=39.39ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 14.816,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "6"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0554,
+            "pp_tok_s": 649.8,
+            "decode_s": 4.8381,
+            "tok_s": 52.71,
+            "rounds": 110,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.41,
+            "avg_taps_ms": 0.44,
+            "round_ms": 43.98,
+            "tok_per_round": 2.327
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0554 decode_s=4.8381 tok_s=52.71 wall_s=4.8935",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 518.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.63ms pp_taps=0.73ms pp_total=55.39ms",
+            "[PROFILE] rounds=110 avg_draft=4.13ms avg_target=39.41ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 15.734,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "6"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0557,
+            "pp_tok_s": 646.3,
+            "decode_s": 5.7679,
+            "tok_s": 44.21,
+            "rounds": 131,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.46,
+            "avg_taps_ms": 0.44,
+            "round_ms": 44.03,
+            "tok_per_round": 1.954
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0557 decode_s=5.7679 tok_s=44.21 wall_s=5.8236",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 521.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.91ms pp_taps=0.73ms pp_total=55.68ms",
+            "[PROFILE] rounds=131 avg_draft=4.13ms avg_target=39.46ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 52.71,
+      "median_tpr": 2.327,
+      "median_round_ms": 43.98
+    },
+    "short_ja_t32_t10_b6": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 15.429,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "1.0",
+            "GLIMMER_TREE_MAX_BR": "6"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 5.4169,
+            "tok_s": 47.07,
+            "rounds": 123,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.47,
+            "avg_taps_ms": 0.44,
+            "round_ms": 44.04,
+            "tok_per_round": 2.081
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=5.4169 tok_s=47.07 wall_s=5.4727",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 518.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.92ms pp_taps=0.73ms pp_total=55.77ms",
+            "[PROFILE] rounds=123 avg_draft=4.13ms avg_target=39.47ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.649,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "1.0",
+            "GLIMMER_TREE_MAX_BR": "6"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0562,
+            "pp_tok_s": 640.6,
+            "decode_s": 3.6512,
+            "tok_s": 69.84,
+            "rounds": 83,
+            "avg_draft_ms": 4.13,
+            "avg_target_ms": 39.42,
+            "avg_taps_ms": 0.44,
+            "round_ms": 43.99,
+            "tok_per_round": 3.084
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0562 decode_s=3.6512 tok_s=69.84 wall_s=3.7074",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.0 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.32ms pp_taps=0.73ms pp_total=56.17ms",
+            "[PROFILE] rounds=83 avg_draft=4.13ms avg_target=39.42ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 15.379,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "1.0",
+            "GLIMMER_TREE_MAX_BR": "6"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0557,
+            "pp_tok_s": 646.3,
+            "decode_s": 5.3758,
+            "tok_s": 47.43,
+            "rounds": 122,
+            "avg_draft_ms": 4.14,
+            "avg_target_ms": 39.48,
+            "avg_taps_ms": 0.44,
+            "round_ms": 44.06,
+            "tok_per_round": 2.098
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0557 decode_s=5.3758 tok_s=47.43 wall_s=5.4315",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.90ms pp_taps=0.73ms pp_total=55.71ms",
+            "[PROFILE] rounds=122 avg_draft=4.14ms avg_target=39.48ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 47.43,
+      "median_tpr": 2.098,
+      "median_round_ms": 44.04
+    },
+    "short_ja_t32_t12_b8": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 11.911,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "1.2",
+            "GLIMMER_TREE_MAX_BR": "8"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 1.8917,
+            "tok_s": 134.8,
+            "rounds": 43,
+            "avg_draft_ms": 4.14,
+            "avg_target_ms": 39.41,
+            "avg_taps_ms": 0.45,
+            "round_ms": 44.0,
+            "tok_per_round": 5.953
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=1.8917 tok_s=134.80 wall_s=1.9476",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 521.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.02ms pp_taps=0.73ms pp_total=55.82ms",
+            "[PROFILE] rounds=43 avg_draft=4.14ms avg_target=39.41ms avg_taps=0.45ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 14.663,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "1.2",
+            "GLIMMER_TREE_MAX_BR": "8"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 4.6688,
+            "tok_s": 54.62,
+            "rounds": 106,
+            "avg_draft_ms": 4.14,
+            "avg_target_ms": 39.46,
+            "avg_taps_ms": 0.44,
+            "round_ms": 44.04,
+            "tok_per_round": 2.415
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=4.6688 tok_s=54.62 wall_s=4.7246",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 524.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.95ms pp_taps=0.73ms pp_total=55.76ms",
+            "[PROFILE] rounds=106 avg_draft=4.14ms avg_target=39.46ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 14.635,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TREE_WIDTH": "32",
+            "GLIMMER_TREE_TAU": "1.2",
+            "GLIMMER_TREE_MAX_BR": "8"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0557,
+            "pp_tok_s": 646.3,
+            "decode_s": 4.6239,
+            "tok_s": 55.15,
+            "rounds": 105,
+            "avg_draft_ms": 4.14,
+            "avg_target_ms": 39.46,
+            "avg_taps_ms": 0.44,
+            "round_ms": 44.04,
+            "tok_per_round": 2.438
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0557 decode_s=4.6239 tok_s=55.15 wall_s=4.6796",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=51.88ms pp_taps=0.73ms pp_total=55.73ms",
+            "[PROFILE] rounds=105 avg_draft=4.14ms avg_target=39.46ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 55.15,
+      "median_tpr": 2.438,
+      "median_round_ms": 44.04
+    }
+  },
+  "full_suite": {
+    "short_ja": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 12.64,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 2.5615,
+            "tok_s": 99.55,
+            "rounds": 91,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.66,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.15,
+            "tok_per_round": 2.813
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=2.5615 tok_s=99.55 wall_s=2.6173",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.01ms pp_taps=0.73ms pp_total=55.80ms",
+            "[PROFILE] rounds=91 avg_draft=4.08ms avg_target=23.66ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.636,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 2.6202,
+            "tok_s": 97.32,
+            "rounds": 93,
+            "avg_draft_ms": 4.08,
+            "avg_target_ms": 23.69,
+            "avg_taps_ms": 0.4,
+            "round_ms": 28.17,
+            "tok_per_round": 2.753
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=2.6202 tok_s=97.32 wall_s=2.6761",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 521.4 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.07ms pp_taps=0.73ms pp_total=55.84ms",
+            "[PROFILE] rounds=93 avg_draft=4.08ms avg_target=23.69ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.629,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 36,
+            "generated": 256,
+            "pp_s": 0.0558,
+            "pp_tok_s": 645.2,
+            "decode_s": 3.6362,
+            "tok_s": 70.13,
+            "rounds": 129,
+            "avg_draft_ms": 4.05,
+            "avg_target_ms": 23.51,
+            "avg_taps_ms": 0.4,
+            "round_ms": 27.96,
+            "tok_per_round": 1.984
+          },
+          "stat_lines": [
+            "prompt=36 generated=256 pp_s=0.0558 decode_s=3.6362 tok_s=70.13 wall_s=3.6920",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.2 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=52.00ms pp_taps=0.73ms pp_total=55.78ms",
+            "[PROFILE] rounds=129 avg_draft=4.05ms avg_target=23.51ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 97.32,
+      "median_pp_tok_s": 645.2
+    },
+    "code_lru": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 13.448,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 70,
+            "generated": 512,
+            "pp_s": 0.111,
+            "pp_tok_s": 630.6,
+            "decode_s": 3.3864,
+            "tok_s": 150.9,
+            "rounds": 120,
+            "avg_draft_ms": 4.09,
+            "avg_target_ms": 23.72,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.22,
+            "tok_per_round": 4.267
+          },
+          "stat_lines": [
+            "prompt=70 generated=512 pp_s=0.1110 decode_s=3.3864 tok_s=150.90 wall_s=3.4974",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=106.39ms pp_taps=1.09ms pp_total=111.04ms",
+            "[PROFILE] rounds=120 avg_draft=4.09ms avg_target=23.72ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 13.246,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 70,
+            "generated": 512,
+            "pp_s": 0.1103,
+            "pp_tok_s": 634.6,
+            "decode_s": 3.2158,
+            "tok_s": 158.9,
+            "rounds": 114,
+            "avg_draft_ms": 4.09,
+            "avg_target_ms": 23.71,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.21,
+            "tok_per_round": 4.491
+          },
+          "stat_lines": [
+            "prompt=70 generated=512 pp_s=0.1103 decode_s=3.2158 tok_s=158.90 wall_s=3.3261",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 517.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=105.78ms pp_taps=1.10ms pp_total=110.35ms",
+            "[PROFILE] rounds=114 avg_draft=4.09ms avg_target=23.71ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 12.845,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 70,
+            "generated": 512,
+            "pp_s": 0.1103,
+            "pp_tok_s": 634.6,
+            "decode_s": 2.7647,
+            "tok_s": 184.83,
+            "rounds": 98,
+            "avg_draft_ms": 4.09,
+            "avg_target_ms": 23.71,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.21,
+            "tok_per_round": 5.224
+          },
+          "stat_lines": [
+            "prompt=70 generated=512 pp_s=0.1103 decode_s=2.7647 tok_s=184.83 wall_s=2.8750",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=105.69ms pp_taps=1.09ms pp_total=110.33ms",
+            "[PROFILE] rounds=98 avg_draft=4.09ms avg_target=23.71ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 158.9,
+      "median_pp_tok_s": 634.6
+    },
+    "prefill_7k_ja": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 14.31,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 6954,
+            "generated": 256,
+            "pp_s": 2.4223,
+            "pp_tok_s": 2870.8,
+            "decode_s": 1.8877,
+            "tok_s": 135.09,
+            "rounds": 65,
+            "avg_draft_ms": 4.09,
+            "avg_target_ms": 24.1,
+            "avg_taps_ms": 0.4,
+            "round_ms": 28.59,
+            "tok_per_round": 3.938
+          },
+          "stat_lines": [
+            "prompt=6954 generated=256 pp_s=2.4223 decode_s=1.8877 tok_s=135.09 wall_s=4.3100",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=2405.95ms pp_taps=12.14ms pp_total=2422.33ms",
+            "[PROFILE] rounds=65 avg_draft=4.09ms avg_target=24.10ms avg_taps=0.40ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 14.862,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 6954,
+            "generated": 256,
+            "pp_s": 2.42,
+            "pp_tok_s": 2873.6,
+            "decode_s": 2.4967,
+            "tok_s": 102.14,
+            "rounds": 86,
+            "avg_draft_ms": 4.1,
+            "avg_target_ms": 24.17,
+            "avg_taps_ms": 0.41,
+            "round_ms": 28.68,
+            "tok_per_round": 2.977
+          },
+          "stat_lines": [
+            "prompt=6954 generated=256 pp_s=2.4200 decode_s=2.4967 tok_s=102.14 wall_s=4.9167",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 520.7 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=2403.76ms pp_taps=12.13ms pp_total=2420.04ms",
+            "[PROFILE] rounds=86 avg_draft=4.10ms avg_target=24.17ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        },
+        {
+          "rc": 0,
+          "wall_s": 14.792,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 6954,
+            "generated": 256,
+            "pp_s": 2.421,
+            "pp_tok_s": 2872.4,
+            "decode_s": 2.3802,
+            "tok_s": 107.13,
+            "rounds": 82,
+            "avg_draft_ms": 4.15,
+            "avg_target_ms": 24.47,
+            "avg_taps_ms": 0.41,
+            "round_ms": 29.03,
+            "tok_per_round": 3.122
+          },
+          "stat_lines": [
+            "prompt=6954 generated=256 pp_s=2.4210 decode_s=2.3802 tok_s=107.13 wall_s=4.8013",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=2404.65ms pp_taps=12.14ms pp_total=2421.05ms",
+            "[PROFILE] rounds=82 avg_draft=4.15ms avg_target=24.47ms avg_taps=0.41ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 107.13,
+      "median_pp_tok_s": 2872.4
+    },
+    "prefill_28k_ja": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 21.039,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 27686,
+            "generated": 128,
+            "pp_s": 10.0486,
+            "pp_tok_s": 2755.2,
+            "decode_s": 0.9703,
+            "tok_s": 130.88,
+            "rounds": 32,
+            "avg_draft_ms": 4.16,
+            "avg_target_ms": 25.74,
+            "avg_taps_ms": 0.42,
+            "round_ms": 30.32,
+            "tok_per_round": 4.0
+          },
+          "stat_lines": [
+            "prompt=27686 generated=128 pp_s=10.0486 decode_s=0.9703 tok_s=130.88 wall_s=11.0189",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=10032.28ms pp_taps=12.91ms pp_total=10048.56ms",
+            "[PROFILE] rounds=32 avg_draft=4.16ms avg_target=25.74ms avg_taps=0.42ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 130.88,
+      "median_pp_tok_s": 2755.2
+    },
+    "prefill_104k_ja": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 58.474,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 103721,
+            "generated": 63,
+            "pp_s": 48.17,
+            "pp_tok_s": 2153.2,
+            "decode_s": 0.2974,
+            "tok_s": 208.44,
+            "rounds": 7,
+            "avg_draft_ms": 4.4,
+            "avg_target_ms": 37.64,
+            "avg_taps_ms": 0.45,
+            "round_ms": 42.49,
+            "tok_per_round": 9.0
+          },
+          "stat_lines": [
+            "prompt=103721 generated=63 pp_s=48.1700 decode_s=0.2974 tok_s=208.44 wall_s=48.4675",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 519.6 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=48150.03ms pp_taps=16.06ms pp_total=48170.04ms",
+            "[PROFILE] rounds=7 avg_draft=4.40ms avg_target=37.64ms avg_taps=0.45ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 208.44,
+      "median_pp_tok_s": 2153.2
+    },
+    "prefill_260k_ja": {
+      "runs": [
+        {
+          "rc": 0,
+          "wall_s": 173.844,
+          "env_over": {
+            "GLIMMER_IQ_RAM_BACKUP": "1",
+            "GLIMMER_IQ_RESERVE_MIB": "256",
+            "GLIMMER_TC16_BM": "32",
+            "GLIMMER_FAST_VERIFY": "1",
+            "GLIMMER_WIDE_SK76": "1",
+            "GLIMMER_ADA_TILED": "31",
+            "GLIMMER_FUSE_NORM_AMAX": "1",
+            "GLIMMER_LT_AUTOTUNE": "0",
+            "GLIMMER_FATC_GLOBAL_PF": "4096",
+            "GLIMMER_TREE_SPEC": "1",
+            "GLIMMER_TREE_WIDTH": "16",
+            "GLIMMER_TREE_TAU": "0.8",
+            "GLIMMER_TREE_MAX_BR": "4",
+            "GLIMMER_LEVIATHAN_SUFFIX": "0"
+          },
+          "parsed": {
+            "prompt": 260000,
+            "generated": 32,
+            "pp_s": 163.6761,
+            "pp_tok_s": 1588.5,
+            "decode_s": 0.0997,
+            "tok_s": 310.97,
+            "rounds": 2,
+            "avg_draft_ms": 4.38,
+            "avg_target_ms": 45.03,
+            "avg_taps_ms": 0.44,
+            "round_ms": 49.85,
+            "tok_per_round": 16.0
+          },
+          "stat_lines": [
+            "prompt=260000 generated=32 pp_s=163.6761 decode_s=0.0997 tok_s=310.97 wall_s=163.7758",
+            "[glimmer] sm86_r4_tiled: 61/61 IQ* (0 in-place +0.00 GiB, 61 ram-inplace +0.87 GiB [host 0.99 GiB], 0 shadow 0.87 GiB evictable)",
+            "[glimmer] iq_repack: 61/61 IQ* matrices -> R4 TC tiles (0.87 GiB headroom shadow, 523.8 ms)",
+            "[glimmer] ready: arch=ada kv_global=q4_1(res=13/13,host_mib=0.0) kv_swa=fp16 ctx=262144 parallel=1 chunk=2048 swa_ring=4096 draft=1(host_sel=1,ring=2080) suffix=1 fp8_pf=1 nvfp4_pf=1 tile_mib=128 bp_head=0 gpu_emb=1 cpu_ffn=0/0 paged_pages=0",
+            "[PROFILE] pp_target=163653.21ms pp_taps=19.61ms pp_total=163676.12ms",
+            "[PROFILE] rounds=2 avg_draft=4.38ms avg_target=45.03ms avg_taps=0.44ms"
+          ],
+          "stderr_tail": []
+        }
+      ],
+      "median_tok_s": 310.97,
+      "median_pp_tok_s": 1588.5
+    }
+  }
+}
