@@ -10,7 +10,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=/home/shinsuke/StrataTurbo/src/Strata/terminal
 Environment=CUDA_HOME=/usr/local/cuda-12.8
 Environment=LD_LIBRARY_PATH=/usr/local/cuda-12.8/lib64
-Environment=GLIMMER_IQ_RESERVE_MIB=256
+Environment=GLIMMER_IQ_RESERVE_MIB=2048
 Environment=GLIMMER_IQ_RAM_BACKUP=1
 Environment=GLIMMER_TC16_BM=32
 Environment=GLIMMER_FAST_VERIFY=1
@@ -35,6 +35,25 @@ Environment=GLIMMER_SPARSE_GLOBAL_MIN_CTX=32768
 Environment=GLIMMER_SPARSE_GLOBAL_MIN_LAYER=20
 Environment=GLIMMER_SPARSE_GLOBAL_DELTA=6.0
 Environment=GLIMMER_SPARSE_GLOBAL_LOCAL=2048
+Environment=GLIMMER_D1_CALIB_TREE=1
+Environment=GLIMMER_D1_CALIB_TABLE=/home/shinsuke/StrataTurbo/configs/final/glimmer_d1_calib.tbl
+Environment=GLIMMER_D1_SUFFIX_MIN_MATCH=3
+Environment=GLIMMER_D2_T32_FFNGU_NT4=1
+Environment=GLIMMER_D2_T32_TC_NT4=1
+Environment=GLIMMER_D2_ADA_IQ3_T32_NT4=2
+Environment=GLIMMER_P2_PANEL_MIB=32
+Environment=GLIMMER_V7_TAIL=0
+Environment=GLIMMER_V7_MIX=0
+Environment=GLIMMER_V7_SCRATCH=0
+Environment=GLIMMER_V7_FFN=1
+Environment=GLIMMER_DISABLE_IQ_REPACK=1
+Environment=GLIMMER_V7_QPIPE=1
+Environment=GLIMMER_V7_GUPIPE=1
+Environment=GLIMMER_V7_PROJ=1
+Environment=GLIMMER_V7_PACK=1
+Environment=GLIMMER_V7_COMPACT=1
+Environment=GLIMMER_V7_ADAPT_BRANCH=0
+Environment=GLIMMER_V7_PROTECT=2
 UMask=0077
 ExecStart=/home/shinsuke/.local/share/strata/terminal/current/python/bin/python3.12 -m serve.server --engine strata --config /home/shinsuke/strata-data/config/strata-glimmer.json --host 127.0.0.1 --port 18080
 Restart=no

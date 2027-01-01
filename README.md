@@ -1,5 +1,32 @@
 # StrataTurbo
 
+## Muse Glimmer 1.5 向け StrataTurbo V7
+
+このブランチは Strata v0.2.42（64056e7d70b1a39ab2a69bb5bb33896e881a7bfd）用の累積パッチを提供します。V5やV6のパッチを重ねず、未変更のソースから [既存のビルドスクリプト](scripts/build_glimmer_rtx4080.sh) を実行してください。
+
+```bash
+git clone --depth 1 --branch v0.2.42 https://github.com/Niko1221/Strata.git src/Strata
+bash scripts/build_glimmer_rtx4080.sh
+```
+
+- [V7 パッチ](patches/v0.2.42-glimmer-rtx4080-turbo.patch) は実機のエンジン eb37a1ec9 相当。適用後の engine/src/glimmer の Git ツリーは 0361e664f4d89ef27e55e98e91edf7f1ae877f67。
+- [サービス設定例](configs/final/strata-glimmer.service) は RTX 4080・CUDA 12.8・i9-14900KF 向け。モデル、パス、Python 環境は実行先に合わせます。実測には実機固有の D1 校正テーブル glimmer_d1_calib.tbl を使いました。テーブルは同梱していません。GLIMMER_D1_CALIB_TABLE に既存ファイルを指定し、起動ログで読み込みを確認してください。未指定時は未校正の動作になります。
+- 本番設定は GLIMMER_V7_ADAPT_BRANCH=0。IQ3 タイルのロードと FP8 変換を最適化し、投機木の分岐は従来どおりです。実験用の 1 は候補分布が広い場合に浅い枝を増やし、Suffix を保護します。生成系列は変わります。
+
+### RTX 4080 の測定結果
+
+Muse Glimmer 1.5 30B IQ3_S と DFlash Q4_K、ctx 262144、chunk 4096、1スロット、320 W での stdio 実測。8課題 × seed 42・43・44、温度1、top_k 64、top_p 0.95、上限384。各応答の先頭を除く生成数を decode 時間の合計で割りました。
+
+|構成|Decode tok/s|V6と全ID一致|
+|---|---:|---:|
+|V6|103.72|24/24|
+|V7 本番構成|106.51|24/24|
+|V7 自動分岐|110.20|0/24|
+
+固定正答8問は各構成で8問正解。自動分岐は seed 42 でV6をわずかに下回り、長文やコードの品質維持は未確認です。7K prefill は V6 3,021、V7 の FP8 変換追加版 3,028 tok/s、104K は V6 2,586、V7 2,587 tok/s でした。104K は各1回で、安定した prefill 改善は確認できていません。電力設定は測定用であり、本番では通常310 Wの温度制御を維持しています。
+
+---
+
 NVIDIA GeForce **RTX 4080 16GB (`sm_89`)** + **Intel Core i9-14900KF (Raptor Lake)** 環境向けに、[Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.34` / engine `0.1.84`) 上で **Qwen4-35B-A3B / Qwen3.8-Flash-Next** を限界まで高速化するための専用パッチ・Rust AVX-VNNI カーネル・PTX 最適化・ビルド＆ベンチマークキットです。
 
 ---
